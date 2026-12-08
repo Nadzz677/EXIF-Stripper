@@ -29,6 +29,10 @@ export function FileQueue({
   onRemove,
 }: FileQueueProps) {
   const allExpanded = items.length > 0 && items.every((item) => item.expanded);
+  const totalMetadataBytes = items.reduce(
+    (acc, item) => acc + item.originalReport.metadataBytes,
+    0,
+  );
   const totalSavedBytes = items.reduce((acc, item) => acc + item.bytesSaved, 0);
 
   return (
@@ -42,10 +46,16 @@ export function FileQueue({
           <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-xs font-semibold text-emerald-300">
             {items.length} {items.length === 1 ? 'File' : 'Files'}
           </span>
-          {totalSavedBytes > 0 && (
+          {totalMetadataBytes > 0 ? (
             <span className="font-mono text-xs text-slate-400">
-              {formatBytes(totalSavedBytes)} metadata stripped
+              {formatBytes(totalMetadataBytes)} metadata stripped
             </span>
+          ) : (
+            totalSavedBytes > 0 && (
+              <span className="font-mono text-xs text-slate-400">
+                {formatBytes(totalSavedBytes)} saved
+              </span>
+            )
           )}
         </div>
 

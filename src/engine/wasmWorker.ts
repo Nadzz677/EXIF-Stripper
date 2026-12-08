@@ -13,7 +13,12 @@ let initPromise: Promise<void> | null = null;
 
 function ensureInit(): Promise<void> {
   if (!initPromise) {
-    initPromise = init().then(() => undefined);
+    initPromise = init()
+      .then(() => undefined)
+      .catch((err) => {
+        initPromise = null;
+        throw err;
+      });
   }
   return initPromise;
 }

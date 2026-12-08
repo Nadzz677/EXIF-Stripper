@@ -4,9 +4,24 @@ import init, {
 } from '../../exifzero-wasm/pkg/exifzero_wasm.js';
 import type { MetadataReport } from '../types/exif';
 
+export class WasmExecutionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WasmExecutionError';
+  }
+}
+
+export class WorkerTransportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WorkerTransportError';
+  }
+}
+
 interface PendingTask {
-  resolve: (value: unknown) => void;
+  resolve: (value: WorkerResponse) => void;
   reject: (reason?: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface WorkerResponse {
@@ -17,37 +32,83 @@ interface WorkerResponse {
   error?: string;
 }
 
+const WORKER_TIMEOUT_MS = 20_000;
+const BIDI_AND_CONTROL_RE =
+  /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/g;
+
 let mainThreadInitPromise: Promise<void> | null = null;
 let workerInstance: Worker | null = null;
-let workerDisabled = false;
+let workerUnsupported = false;
+let workerHasSucceeded = false;
 let nextRequestId = 1;
 const pendingTasks = new Map<number, PendingTask>();
 
+function cleanUiString(val: string, maxLen = 180): string {
+  const cleaned = val.replace(BIDI_AND_CONTROL_RE, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
+}
+
+function cleanOptionalUiString(val: string | null | undefined, maxLen = 180): string | null {
+  if (!val) return null;
+  const cleaned = cleanUiString(val, maxLen);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function normalizeReport(raw: MetadataReport): MetadataReport {
-  return {
-    ...raw,
-    gps: raw.gps
+  const gps =
+    raw.gps && Number.isFinite(raw.gps.latitude) && Number.isFinite(raw.gps.longitude)
       ? {
           latitude: raw.gps.latitude,
           longitude: raw.gps.longitude,
-          altitude: raw.gps.altitude ?? null,
-          formatted: raw.gps.formatted,
+          altitude:
+            raw.gps.altitude !== null &&
+            raw.gps.altitude !== undefined &&
+            Number.isFinite(raw.gps.altitude)
+              ? raw.gps.altitude
+              : null,
+          formatted: cleanUiString(raw.gps.formatted, 80),
         }
-      : null,
-    cameraMake: raw.cameraMake ?? null,
-    cameraModel: raw.cameraModel ?? null,
-    lensModel: raw.lensModel ?? null,
-    serialNumber: raw.serialNumber ?? null,
-    dateTime: raw.dateTime ?? null,
-    software: raw.software ?? null,
-    aiTags: raw.aiTags ?? [],
-    segmentsFound: raw.segmentsFound ?? [],
-    tags: raw.tags ?? [],
+      : null;
+
+  return {
+    ...raw,
+    riskLabel: cleanUiString(raw.riskLabel, 100),
+    gps,
+    cameraMake: cleanOptionalUiString(raw.cameraMake),
+    cameraModel: cleanOptionalUiString(raw.cameraModel),
+    lensModel: cleanOptionalUiString(raw.lensModel),
+    serialNumber: cleanOptionalUiString(raw.serialNumber),
+    dateTime: cleanOptionalUiString(raw.dateTime),
+    software: cleanOptionalUiString(raw.software),
+    aiTags: (raw.aiTags ?? []).map((t) => cleanUiString(t, 80)).filter(Boolean),
+    segmentsFound: (raw.segmentsFound ?? []).map((s) => cleanUiString(s, 80)).filter(Boolean),
+    tags: (raw.tags ?? []).slice(0, 256).map((t) => ({
+      category: cleanUiString(t.category, 24),
+      source: cleanUiString(t.source, 48),
+      name: cleanUiString(t.name, 80),
+      value: cleanUiString(t.value, 180),
+    })),
   };
 }
 
+function rejectAndResetWorker(reason: string): void {
+  if (workerInstance) {
+    try {
+      workerInstance.terminate();
+    } catch {
+      // ignore termination failure
+    }
+    workerInstance = null;
+  }
+  for (const [, pending] of pendingTasks) {
+    clearTimeout(pending.timer);
+    pending.reject(new WorkerTransportError(reason));
+  }
+  pendingTasks.clear();
+}
+
 function getWorker(): Worker | null {
-  if (workerDisabled || typeof Worker === 'undefined') {
+  if (workerUnsupported || typeof Worker === 'undefined') {
     return null;
   }
   if (!workerInstance) {
@@ -59,24 +120,27 @@ function getWorker(): Worker | null {
         const msg = event.data;
         const pending = pendingTasks.get(msg.id);
         if (!pending) return;
+        clearTimeout(pending.timer);
         pendingTasks.delete(msg.id);
         if (msg.ok) {
+          workerHasSucceeded = true;
           pending.resolve(msg);
         } else {
-          pending.reject(new Error(msg.error || 'WASM worker error'));
+          pending.reject(new WasmExecutionError(msg.error || 'WASM execution error'));
         }
       };
       worker.onerror = () => {
-        workerDisabled = true;
-        workerInstance = null;
-        for (const [, pending] of pendingTasks) {
-          pending.reject(new Error('WASM worker failed; falling back to main thread'));
+        if (!workerHasSucceeded) {
+          workerUnsupported = true;
         }
-        pendingTasks.clear();
+        rejectAndResetWorker('WASM worker terminated due to runtime error');
+      };
+      worker.onmessageerror = () => {
+        rejectAndResetWorker('WASM worker message deserialization error');
       };
       workerInstance = worker;
     } catch {
-      workerDisabled = true;
+      workerUnsupported = true;
       return null;
     }
   }
@@ -85,7 +149,12 @@ function getWorker(): Worker | null {
 
 async function ensureMainThreadWasmInit(): Promise<void> {
   if (!mainThreadInitPromise) {
-    mainThreadInitPromise = init().then(() => undefined);
+    mainThreadInitPromise = init()
+      .then(() => undefined)
+      .catch((err) => {
+        mainThreadInitPromise = null;
+        throw err;
+      });
   }
   return mainThreadInitPromise;
 }
@@ -96,16 +165,18 @@ function runWorkerRequest(
 ): Promise<WorkerResponse> {
   const worker = getWorker();
   if (!worker) {
-    return Promise.reject(new Error('Worker unavailable'));
+    return Promise.reject(new WorkerTransportError('Worker unavailable'));
   }
 
   return new Promise<WorkerResponse>((resolve, reject) => {
     const id = nextRequestId++;
-    pendingTasks.set(id, {
-      resolve: (val) => resolve(val as WorkerResponse),
-      reject,
-    });
-    // Copy buffer before transfer so caller's Uint8Array stays intact for mode re-scrubs
+    const timer = setTimeout(() => {
+      if (pendingTasks.has(id)) {
+        rejectAndResetWorker('WASM worker timed out');
+      }
+    }, WORKER_TIMEOUT_MS);
+
+    pendingTasks.set(id, { resolve, reject, timer });
     const copyBuffer = bytes.slice().buffer;
     worker.postMessage({ id, type, buffer: copyBuffer }, [copyBuffer]);
   });
@@ -117,13 +188,22 @@ export async function inspectImageBytes(bytes: Uint8Array): Promise<MetadataRepo
     if (response.report) {
       return normalizeReport(response.report);
     }
-  } catch {
-    // Fallback to main thread WASM
+  } catch (err) {
+    if (err instanceof WasmExecutionError) {
+      throw err;
+    }
+    if (workerHasSucceeded) {
+      throw err;
+    }
   }
 
   await ensureMainThreadWasmInit();
-  const report = inspect_image(bytes) as MetadataReport;
-  return normalizeReport(report);
+  try {
+    const report = inspect_image(bytes) as MetadataReport;
+    return normalizeReport(report);
+  } catch (err) {
+    throw new WasmExecutionError(err instanceof Error ? err.message : String(err));
+  }
 }
 
 export async function stripLosslessBytes(bytes: Uint8Array): Promise<Uint8Array> {
@@ -132,11 +212,20 @@ export async function stripLosslessBytes(bytes: Uint8Array): Promise<Uint8Array>
     if (response.buffer) {
       return new Uint8Array(response.buffer);
     }
-  } catch {
-    // Fallback to main thread WASM
+  } catch (err) {
+    if (err instanceof WasmExecutionError) {
+      throw err;
+    }
+    if (workerHasSucceeded) {
+      throw err;
+    }
   }
 
   await ensureMainThreadWasmInit();
-  const result = strip_lossless(bytes);
-  return result instanceof Uint8Array ? result : new Uint8Array(result);
+  try {
+    const result = strip_lossless(bytes);
+    return result instanceof Uint8Array ? result : new Uint8Array(result);
+  } catch (err) {
+    throw new WasmExecutionError(err instanceof Error ? err.message : String(err));
+  }
 }

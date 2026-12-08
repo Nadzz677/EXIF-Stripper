@@ -8,6 +8,7 @@ description = "100% client-side binary metadata inspector and lossless segment s
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 serde = { version = "1.0", features = ["derive"] }
 serde-wasm-bindgen = "0.6"
 wasm-bindgen = "0.2"
@@ -16,3 +17,4 @@ wasm-bindgen = "0.2"
 opt-level = "s"
 lto = true
 codegen-units = 1
+overflow-checks = true

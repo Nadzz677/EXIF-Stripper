@@ -1,4 +1,4 @@
-const CACHE_NAME = 'exifzero-offline-v1';
+const CACHE_NAME = 'exifzero-offline-dev';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -28,16 +28,28 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (response.ok) {
+            const copy1 = response.clone();
+            const copy2 = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(request, copy1);
+              cache.put('./index.html', copy2);
+            });
+          }
           return response;
         })
-        .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html'))),
+        .catch(() =>
+          caches
+            .match(request)
+            .then((cached) => cached || caches.match('./index.html'))
+            .then((res) => res || new Response('Offline', { status: 503 })),
+        ),
     );
     return;
   }
@@ -45,13 +57,15 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response.ok && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      return fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => new Response('Offline', { status: 503, statusText: 'Service Unavailable' }));
     }),
   );
 });

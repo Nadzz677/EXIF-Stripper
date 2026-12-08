@@ -34,7 +34,7 @@ export function ControlPanel({
   const cleanCount = items.filter((i) => i.status === 'clean' && i.scrubbedBlob).length;
 
   return (
-    <aside className="glass-panel sticky top-20 space-y-5 rounded-2xl p-5">
+    <aside className="glass-panel space-y-5 rounded-2xl p-5 lg:sticky lg:top-20">
       {/* Mode Switcher */}
       <div>
         <div className="mb-2 flex items-center justify-between">

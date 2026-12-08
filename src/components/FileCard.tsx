@@ -39,12 +39,21 @@ export function FileCard({
 
   const origRisk = item.originalReport.riskLevel;
   const scrubbedTags = item.scrubbedReport?.totalTags ?? 0;
-  const isClean = item.status === 'clean' && scrubbedTags === 0;
+  const scrubbedSegments = item.scrubbedReport?.segmentsFound.length ?? 0;
+  const isClean =
+    item.status === 'clean' &&
+    item.scrubbedReport !== null &&
+    scrubbedTags === 0 &&
+    scrubbedSegments === 0;
   const outputFilename = getOutputFilename(item, randomizeFilenames);
+
+  const inputExt = item.originalReport.format === 'jpeg' ? 'jpg' : item.originalReport.format;
+  const formatConverted = item.outputExt !== inputExt;
+  const showOutputPreview = randomizeFilenames || formatConverted;
 
   const handleRescan = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (rescanning) return;
+    if (rescanning || item.status !== 'clean') return;
     setRescanning(true);
     try {
       await onRescan(item.id);
@@ -64,11 +73,18 @@ export function FileCard({
 
   return (
     <article
+      tabIndex={0}
       onClick={() => onSelect(item.id)}
-      className={`glass-panel overflow-hidden rounded-2xl transition-all ${
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onSelect(item.id);
+        }
+      }}
+      className={`glass-panel overflow-hidden rounded-2xl transition-all focus:outline-none ${
         isActive
           ? 'border-emerald-500/50 ring-1 ring-emerald-500/30'
-          : 'hover:border-slate-700'
+          : 'hover:border-slate-700 focus-visible:border-emerald-500/50'
       }`}
     >
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -81,7 +97,9 @@ export function FileCard({
               className="h-full w-full object-cover"
             />
             <span className="absolute right-1 bottom-1 rounded bg-slate-950/85 px-1 py-0.5 font-mono text-[9px] font-semibold text-slate-300 uppercase">
-              {item.originalReport.format}
+              {formatConverted
+                ? `${item.originalReport.format}→${item.outputExt}`
+                : item.originalReport.format}
             </span>
           </div>
 
@@ -93,14 +111,20 @@ export function FileCard({
               <span className="font-mono text-xs text-slate-400">
                 {formatBytes(item.originalReport.fileSize)}
               </span>
-              {item.bytesSaved > 0 && (
-                <span className="font-mono text-xs text-emerald-400">
-                  → {formatBytes(item.scrubbedSize)}
-                </span>
-              )}
+              {item.status === 'clean' &&
+                item.scrubbedSize > 0 &&
+                item.scrubbedSize !== item.originalReport.fileSize && (
+                  <span
+                    className={`font-mono text-xs ${
+                      item.sizeDelta > 0 ? 'text-emerald-400' : 'text-slate-300'
+                    }`}
+                  >
+                    → {formatBytes(item.scrubbedSize)}
+                  </span>
+                )}
             </div>
 
-            {randomizeFilenames && (
+            {showOutputPreview && (
               <div className="font-mono text-[11px] text-slate-400">
                 Output: <span className="text-emerald-300">{outputFilename}</span>
               </div>
@@ -120,7 +144,11 @@ export function FileCard({
                 <span>{item.originalReport.riskLabel}</span>
               </span>
 
-              {isClean ? (
+              {item.status === 'error' ? (
+                <span className="inline-flex items-center gap-1 rounded-md border border-red-500/35 bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-300">
+                  {item.error || 'Scrubbing failed'}
+                </span>
+              ) : isClean ? (
                 <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-[#10B981]">
                   <ShieldCheck className="h-3 w-3" />
                   <span>
@@ -130,7 +158,7 @@ export function FileCard({
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-                  {scrubbedTags} Tags Remaining
+                  {scrubbedTags + scrubbedSegments} Remaining
                 </span>
               )}
             </div>
@@ -144,9 +172,10 @@ export function FileCard({
         >
           <button
             type="button"
+            disabled={item.status !== 'clean' || !item.scrubbedBlob}
             onClick={handleRescan}
             title="Re-run WASM parser on scrubbed output blob to verify 0 tags remain"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? 'animate-spin text-[#10B981]' : ''}`} />
             <span>Re-Scan</span>
@@ -168,9 +197,10 @@ export function FileCard({
 
           <button
             type="button"
+            disabled={item.status !== 'clean' || !item.scrubbedBlob}
             onClick={() => onDownload(item)}
             title={`Download ${outputFilename}`}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Download</span>

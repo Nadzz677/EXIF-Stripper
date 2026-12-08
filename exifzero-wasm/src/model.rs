@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+pub const MAX_STORED_TAGS: usize = 256;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskLevel {
@@ -49,6 +51,8 @@ pub struct MetadataReport {
     pub has_icc_profile: bool,
     pub segments_found: Vec<String>,
     pub tags: Vec<ExtractedTag>,
+    #[serde(skip)]
+    raw_tag_count: usize,
 }
 
 impl MetadataReport {
@@ -73,86 +77,104 @@ impl MetadataReport {
             has_icc_profile: false,
             segments_found: Vec::new(),
             tags: Vec::new(),
+            raw_tag_count: 0,
         }
     }
 
     pub fn add_segment(&mut self, name: &str, byte_len: usize) {
+        let clean_name = sanitize_text(name, 80);
+        if clean_name.is_empty() {
+            return;
+        }
         self.metadata_bytes = self.metadata_bytes.saturating_add(byte_len);
-        if !self.segments_found.iter().any(|s| s == name) {
-            self.segments_found.push(name.to_string());
+        if self.segments_found.len() < 128 && !self.segments_found.iter().any(|s| s == &clean_name)
+        {
+            self.segments_found.push(clean_name);
         }
     }
 
     pub fn add_tag(&mut self, category: &str, source: &str, name: &str, value: &str) {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
+        let clean_name = sanitize_text(name, 80);
+        let clean_val = sanitize_text(value, 180);
+        if clean_name.is_empty() || clean_val.is_empty() {
             return;
         }
+        let clean_source = sanitize_text(source, 48);
+
+        if self.tags.len() >= MAX_STORED_TAGS {
+            self.raw_tag_count = self.raw_tag_count.saturating_add(1);
+            return;
+        }
+
         let exists = self
             .tags
             .iter()
-            .any(|t| t.source == source && t.name == name && t.value == trimmed);
+            .any(|t| t.source == clean_source && t.name == clean_name && t.value == clean_val);
         if !exists {
             self.tags.push(ExtractedTag {
                 category: category.to_string(),
-                source: source.to_string(),
-                name: name.to_string(),
-                value: truncate_display(trimmed, 180),
+                source: clean_source,
+                name: clean_name,
+                value: clean_val,
             });
+            self.raw_tag_count = self.raw_tag_count.saturating_add(1);
         }
     }
 
     pub fn add_ai_tag(&mut self, label: &str) {
-        let trimmed = label.trim();
-        if !trimmed.is_empty() && !self.ai_tags.iter().any(|t| t == trimmed) {
-            self.ai_tags.push(trimmed.to_string());
+        let clean = sanitize_text(label, 80);
+        if !clean.is_empty()
+            && self.ai_tags.len() < 32
+            && !self.ai_tags.iter().any(|t| t == &clean)
+        {
+            self.ai_tags.push(clean);
         }
     }
 
     pub fn set_make_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.camera_make.is_none() && !trimmed.is_empty() {
-            self.camera_make = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.camera_make.is_none() && !clean.is_empty() {
+            self.camera_make = Some(clean);
         }
     }
 
     pub fn set_model_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.camera_model.is_none() && !trimmed.is_empty() {
-            self.camera_model = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.camera_model.is_none() && !clean.is_empty() {
+            self.camera_model = Some(clean);
         }
     }
 
     pub fn set_lens_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.lens_model.is_none() && !trimmed.is_empty() {
-            self.lens_model = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.lens_model.is_none() && !clean.is_empty() {
+            self.lens_model = Some(clean);
         }
     }
 
     pub fn set_serial_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.serial_number.is_none() && !trimmed.is_empty() {
-            self.serial_number = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.serial_number.is_none() && !clean.is_empty() {
+            self.serial_number = Some(clean);
         }
     }
 
     pub fn set_datetime_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.date_time.is_none() && !trimmed.is_empty() {
-            self.date_time = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.date_time.is_none() && !clean.is_empty() {
+            self.date_time = Some(clean);
         }
     }
 
     pub fn set_software_if_empty(&mut self, val: &str) {
-        let trimmed = val.trim();
-        if self.software.is_none() && !trimmed.is_empty() {
-            self.software = Some(trimmed.to_string());
+        let clean = sanitize_text(val, 180);
+        if self.software.is_none() && !clean.is_empty() {
+            self.software = Some(clean);
         }
     }
 
     pub fn finalize(&mut self) {
-        self.total_tags = self.tags.len();
+        self.total_tags = self.raw_tag_count.max(self.tags.len());
         let has_device = self.camera_make.is_some()
             || self.camera_model.is_some()
             || self.lens_model.is_some()
@@ -186,12 +208,59 @@ impl MetadataReport {
     }
 }
 
-fn truncate_display(input: &str, max_chars: usize) -> String {
-    let mut chars = input.chars();
-    let collected: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{collected}...")
-    } else {
-        collected
+fn is_bidi_override(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+pub fn sanitize_text(input: &str, max_chars: usize) -> String {
+    let mut cleaned = String::with_capacity(input.len().min(max_chars.saturating_mul(4)));
+    let mut prev_space = false;
+    let mut char_count = 0usize;
+    let mut truncated = false;
+
+    for ch in input.chars() {
+        if is_bidi_override(ch) {
+            continue;
+        }
+        let mapped = if ch.is_control() {
+            if matches!(ch, '\t' | '\n' | '\r') {
+                ' '
+            } else {
+                continue;
+            }
+        } else if ch.is_whitespace() {
+            ' '
+        } else {
+            ch
+        };
+
+        if mapped == ' ' {
+            if cleaned.is_empty() || prev_space {
+                continue;
+            }
+            prev_space = true;
+        } else {
+            prev_space = false;
+        }
+
+        if char_count >= max_chars {
+            truncated = true;
+            break;
+        }
+        cleaned.push(mapped);
+        char_count += 1;
     }
+
+    while cleaned.ends_with(' ') {
+        cleaned.pop();
+    }
+
+    if truncated && !cleaned.is_empty() {
+        cleaned.push_str("...");
+    }
+
+    cleaned
 }

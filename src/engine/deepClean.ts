@@ -1,5 +1,8 @@
 import { stripLosslessBytes } from './wasmBridge';
 
+export const MAX_CANVAS_EDGE = 16_384;
+export const MAX_CANVAS_PIXELS = 67_108_864;
+
 export interface DeepCleanResult {
   blob: Blob;
   bytes: Uint8Array;
@@ -8,9 +11,30 @@ export interface DeepCleanResult {
   autoOriented: boolean;
 }
 
+export function validateCanvasDimensions(width: number, height: number): void {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_CANVAS_EDGE ||
+    height > MAX_CANVAS_EDGE ||
+    width * height > MAX_CANVAS_PIXELS
+  ) {
+    throw new Error(
+      `Image dimensions (${width}×${height}) exceed safe browser canvas limits (max ${MAX_CANVAS_EDGE}px edge / 64 MP)`,
+    );
+  }
+}
+
 async function decodeRawBitmap(
   blob: Blob,
-): Promise<{ source: ImageBitmap | HTMLImageElement; width: number; height: number; rawOrientationApplied: boolean }> {
+): Promise<{
+  source: ImageBitmap | HTMLImageElement;
+  width: number;
+  height: number;
+  rawOrientationApplied: boolean;
+}> {
   if (typeof createImageBitmap === 'function') {
     try {
       const bitmap = await createImageBitmap(blob, { imageOrientation: 'none' });
@@ -21,7 +45,6 @@ async function decodeRawBitmap(
         rawOrientationApplied: false,
       };
     } catch {
-      // Fallback for environments where imageOrientation: 'none' is unsupported
       const bitmap = await createImageBitmap(blob);
       return {
         source: bitmap,
@@ -59,6 +82,22 @@ function getTargetOutputFormat(format: string): { mimeType: string; ext: string;
       return { mimeType: 'image/webp', ext: 'webp', quality: 0.94 };
     default:
       return { mimeType: 'image/jpeg', ext: 'jpg', quality: 0.95 };
+  }
+}
+
+function resolveActualOutputFormat(
+  actualMime: string,
+  fallback: { mimeType: string; ext: string },
+): { mimeType: string; ext: string } {
+  switch (actualMime) {
+    case 'image/png':
+      return { mimeType: 'image/png', ext: 'png' };
+    case 'image/webp':
+      return { mimeType: 'image/webp', ext: 'webp' };
+    case 'image/jpeg':
+      return { mimeType: 'image/jpeg', ext: 'jpg' };
+    default:
+      return fallback;
   }
 }
 
@@ -104,8 +143,10 @@ export async function deepCleanImage(
   const { source, width, height, rawOrientationApplied } = await decodeRawBitmap(blob);
 
   try {
-    const shouldTransform =
-      autoFixOrientation && !rawOrientationApplied && orientation >= 2 && orientation <= 8;
+    validateCanvasDimensions(width, height);
+
+    const hasOrientation = orientation >= 2 && orientation <= 8;
+    const shouldTransform = autoFixOrientation && !rawOrientationApplied && hasOrientation;
     const swapDimensions = shouldTransform && orientation >= 5 && orientation <= 8;
 
     const canvas = document.createElement('canvas');
@@ -139,16 +180,17 @@ export async function deepCleanImage(
       );
     });
 
+    const resolved = resolveActualOutputFormat(canvasBlob.type, { mimeType, ext });
     const rawBytes = new Uint8Array(await canvasBlob.arrayBuffer());
     const verifiedBytes = await stripLosslessBytes(rawBytes);
-    const finalBlob = new Blob([verifiedBytes.slice()], { type: mimeType });
+    const finalBlob = new Blob([verifiedBytes.slice()], { type: resolved.mimeType });
 
     return {
       blob: finalBlob,
       bytes: verifiedBytes,
-      mimeType,
-      ext,
-      autoOriented: shouldTransform || (autoFixOrientation && rawOrientationApplied && orientation !== 1),
+      mimeType: resolved.mimeType,
+      ext: resolved.ext,
+      autoOriented: shouldTransform || (autoFixOrientation && rawOrientationApplied && hasOrientation),
     };
   } finally {
     if ('close' in source && typeof source.close === 'function') {

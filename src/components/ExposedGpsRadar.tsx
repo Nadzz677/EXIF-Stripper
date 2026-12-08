@@ -18,34 +18,105 @@ interface RadarPoint {
 }
 
 function projectToRadar(lat: number, lon: number): { x: number; y: number } {
-  // Deterministic offline projection onto concentric radar (center 120,120; max radius 92)
-  // Longitude maps horizontally [-180..180], Latitude maps vertically [90..-90]
   const normX = Math.max(-1, Math.min(1, lon / 180));
   const normY = Math.max(-1, Math.min(1, -lat / 90));
   const dist = Math.hypot(normX, normY);
   const scale = dist > 1 ? 1 / dist : 1;
   return {
-    x: 120 + normX * scale * 88,
-    y: 120 + normY * scale * 88,
+    x: 120 + normX * scale * 84,
+    y: 120 + normY * scale * 84,
   };
+}
+
+function clampToRadarCircle(x: number, y: number, maxRadius = 90): { x: number; y: number } {
+  const dx = x - 120;
+  const dy = y - 120;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= maxRadius || dist === 0) {
+    return { x, y };
+  }
+  const factor = maxRadius / dist;
+  return {
+    x: 120 + dx * factor,
+    y: 120 + dy * factor,
+  };
+}
+
+function buildRadarPoints(gpsItems: QueuedFile[], activeId: string | null): RadarPoint[] {
+  if (gpsItems.length === 0) return [];
+
+  const coords = gpsItems.map((item) => item.originalReport.gps!);
+  const lats = coords.map((g) => g.latitude);
+  const lons = coords.map((g) => g.longitude);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLon = Math.min(...lons);
+  const maxLon = Math.max(...lons);
+  const latSpan = maxLat - minLat;
+  const lonSpan = maxLon - minLon;
+  const maxSpan = Math.max(latSpan, lonSpan);
+
+  // When multiple photos cluster closely (< 5 deg apart), amplify local spread around their global anchor
+  const rawPoints: RadarPoint[] = gpsItems.map((item, idx) => {
+    const gps = coords[idx];
+    const base = projectToRadar(gps.latitude, gps.longitude);
+    let x = base.x;
+    let y = base.y;
+
+    if (gpsItems.length >= 2 && maxSpan > 0 && maxSpan < 5) {
+      const midLat = (minLat + maxLat) / 2;
+      const midLon = (minLon + maxLon) / 2;
+      const anchor = projectToRadar(midLat, midLon);
+      const normDx = lonSpan > 0 ? (gps.longitude - midLon) / (maxSpan / 2) : 0;
+      const normDy = latSpan > 0 ? -(gps.latitude - midLat) / (maxSpan / 2) : 0;
+      const spreadRadius = 36;
+      const clamped = clampToRadarCircle(
+        anchor.x + normDx * spreadRadius,
+        anchor.y + normDy * spreadRadius,
+        88,
+      );
+      x = clamped.x;
+      y = clamped.y;
+    }
+
+    return {
+      id: item.id,
+      name: item.originalName,
+      x,
+      y,
+      latitude: gps.latitude,
+      longitude: gps.longitude,
+      isActive: activeId === item.id,
+    };
+  });
+
+  // Deterministic golden-angle de-overlapping so identical/burst GPS blips remain distinct & clickable
+  const MIN_DIST = 13;
+  const GOLDEN_ANGLE = 2.399963229728653;
+  const placed: RadarPoint[] = [];
+
+  for (const pt of rawPoints) {
+    let candidate = { x: pt.x, y: pt.y };
+    let step = 0;
+    while (
+      step < 32 &&
+      placed.some((other) => Math.hypot(other.x - candidate.x, other.y - candidate.y) < MIN_DIST)
+    ) {
+      step += 1;
+      const angle = step * GOLDEN_ANGLE;
+      const radius = MIN_DIST * 0.85 * Math.sqrt(step);
+      candidate = clampToRadarCircle(pt.x + Math.cos(angle) * radius, pt.y + Math.sin(angle) * radius, 90);
+    }
+    placed.push({ ...pt, x: candidate.x, y: candidate.y });
+  }
+
+  // Render active point last so it always sits on top
+  return placed.sort((a, b) => Number(a.isActive) - Number(b.isActive));
 }
 
 export function ExposedGpsRadar({ items, activeItem, onSelect }: ExposedGpsRadarProps) {
   const gpsItems = items.filter((item) => item.originalReport.gps !== null);
-
-  const points: RadarPoint[] = gpsItems.map((item) => {
-    const gps = item.originalReport.gps!;
-    const coords = projectToRadar(gps.latitude, gps.longitude);
-    return {
-      id: item.id,
-      name: item.originalName,
-      x: coords.x,
-      y: coords.y,
-      latitude: gps.latitude,
-      longitude: gps.longitude,
-      isActive: activeItem?.id === item.id,
-    };
-  });
+  const points = buildRadarPoints(gpsItems, activeItem?.id ?? null);
 
   const activeGps = activeItem?.originalReport.gps ?? null;
   const activeScrubbedGps = activeItem?.scrubbedReport?.gps ?? null;
@@ -58,6 +129,11 @@ export function ExposedGpsRadar({ items, activeItem, onSelect }: ExposedGpsRadar
           <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
             Exposed GPS Radar (100% Offline)
           </h3>
+          {gpsItems.length > 0 && (
+            <span className="rounded bg-red-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-300">
+              {gpsItems.length} Exposed
+            </span>
+          )}
         </div>
         <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
           Zero External Map Requests
@@ -119,8 +195,17 @@ export function ExposedGpsRadar({ items, activeItem, onSelect }: ExposedGpsRadar
           {points.map((pt) => (
             <g
               key={pt.id}
-              className="cursor-pointer"
+              role="button"
+              tabIndex={0}
+              aria-label={`Select ${pt.name} (${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)})`}
+              className="cursor-pointer focus:outline-none"
               onClick={() => onSelect(pt.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(pt.id);
+                }
+              }}
             >
               <title>{`${pt.name}: ${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`}</title>
               {pt.isActive && (

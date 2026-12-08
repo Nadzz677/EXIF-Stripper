@@ -3,10 +3,18 @@ import { deepCleanImage } from './deepClean';
 import { convertHeicToJpeg } from './heicProcessor';
 import { inspectImageBytes, stripLosslessBytes } from './wasmBridge';
 
+export const MAX_FILE_BYTES = 100 * 1024 * 1024;
+export const MAX_QUEUE_FILES = 50;
+
+const BIDI_AND_CONTROL_RE =
+  /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/g;
+const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  const abs = Math.abs(bytes);
+  if (abs < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  if (Math.abs(kb) < 1024) return `${kb.toFixed(1)} KB`;
   const mb = kb / 1024;
   return `${mb.toFixed(2)} MB`;
 }
@@ -19,6 +27,26 @@ export function generateRandomHex(length = 6): string {
     .slice(0, length);
 }
 
+export function sanitizeDisplayFilename(raw: string): string {
+  const leaf = raw.split(/[\\/]/).pop() ?? '';
+  const cleaned = leaf.replace(BIDI_AND_CONTROL_RE, '').trim();
+  return cleaned.slice(0, 200) || 'image';
+}
+
+export function sanitizeOutputBase(rawName: string): string {
+  const leaf = sanitizeDisplayFilename(rawName);
+  const dotIdx = leaf.lastIndexOf('.');
+  let base = (dotIdx > 0 ? leaf.slice(0, dotIdx) : leaf)
+    .replace(/[<>:"/\\|?*]+/g, '_')
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
+    .trim();
+  if (!base || WINDOWS_RESERVED_RE.test(base)) {
+    base = `photo_${base || 'file'}`;
+  }
+  return base.slice(0, 120);
+}
+
 export function buildRandomizedName(ext: string): string {
   return `clean_${generateRandomHex(6)}.${ext}`;
 }
@@ -27,12 +55,11 @@ export function getOutputFilename(item: QueuedFile, randomize: boolean): string 
   if (randomize) {
     return item.randomizedName;
   }
-  const dotIdx = item.originalName.lastIndexOf('.');
-  const base = dotIdx > 0 ? item.originalName.slice(0, dotIdx) : item.originalName;
+  const base = sanitizeOutputBase(item.originalName);
   return `${base}_clean.${item.outputExt}`;
 }
 
-function getMimeForFormat(format: MetadataReport['format'], fallbackFileType: string): { mime: string; ext: string } {
+function getMimeForFormat(format: MetadataReport['format']): { mime: string; ext: string } {
   switch (format) {
     case 'jpeg':
       return { mime: 'image/jpeg', ext: 'jpg' };
@@ -43,10 +70,7 @@ function getMimeForFormat(format: MetadataReport['format'], fallbackFileType: st
     case 'heic':
       return { mime: 'image/jpeg', ext: 'jpg' };
     default:
-      return {
-        mime: fallbackFileType || 'image/jpeg',
-        ext: 'jpg',
-      };
+      throw new Error('Unsupported or unrecognized image format');
   }
 }
 
@@ -68,67 +92,92 @@ export function isSupportedImageFile(file: File): boolean {
   );
 }
 
+function isIsoBmffFtyp(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  );
+}
+
+function isAvifHeader(bytes: Uint8Array): boolean {
+  if (!isIsoBmffFtyp(bytes)) return false;
+  const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+  return brand === 'avif' || brand === 'avis';
+}
+
 async function scrubFromSource(
   originalFile: File,
   originalBytes: Uint8Array,
   originalReport: MetadataReport,
+  cachedDecodedBlob: Blob | null,
   mode: ScrubMode,
   autoFixOrientation: boolean,
 ): Promise<{
   scrubbedBlob: Blob;
-  scrubbedBytes: Uint8Array;
   scrubbedReport: MetadataReport;
+  decodedSourceBlob: Blob | null;
   outputExt: string;
   autoOriented: boolean;
-  previewBlob: Blob;
 }> {
   let workingBlob: Blob = originalFile;
+  let workingBytes: Uint8Array = originalBytes;
   let workingFormat = originalReport.format;
-  let previewBlob: Blob = originalFile;
+  let workingOrientation = originalReport.orientation;
+  let decodedSourceBlob: Blob | null = cachedDecodedBlob;
+  let heicAutoOriented = false;
 
-  if (workingFormat === 'heic' || originalFile.name.toLowerCase().endsWith('.heic') || originalFile.name.toLowerCase().endsWith('.heif')) {
-    const converted = await convertHeicToJpeg(originalFile);
+  const isHeicInput =
+    workingFormat === 'heic' ||
+    (workingFormat === 'unknown' && isIsoBmffFtyp(originalBytes) && !isAvifHeader(originalBytes));
+
+  if (isHeicInput) {
+    const converted = cachedDecodedBlob ?? (await convertHeicToJpeg(originalFile));
+    decodedSourceBlob = converted;
     workingBlob = converted;
-    previewBlob = converted;
+    workingBytes = new Uint8Array(await converted.arrayBuffer());
     workingFormat = 'jpeg';
+    // heic2any & native HEIC decode already apply irot/orientation transforms into upright pixels
+    heicAutoOriented = originalReport.orientation >= 2 && originalReport.orientation <= 8;
+    workingOrientation = 1;
   }
 
   const needsOrientationBake =
     autoFixOrientation &&
-    originalReport.orientation >= 2 &&
-    originalReport.orientation <= 8 &&
+    workingOrientation >= 2 &&
+    workingOrientation <= 8 &&
     workingFormat !== 'unknown';
 
-  if (mode === 'deep' || needsOrientationBake || workingFormat !== originalReport.format) {
+  if (mode === 'deep' || needsOrientationBake) {
     const cleaned = await deepCleanImage(
       workingBlob,
       workingFormat,
-      originalReport.orientation,
+      workingOrientation,
       autoFixOrientation,
     );
     const scrubbedReport = await inspectImageBytes(cleaned.bytes);
     return {
       scrubbedBlob: cleaned.blob,
-      scrubbedBytes: cleaned.bytes,
       scrubbedReport,
+      decodedSourceBlob,
       outputExt: cleaned.ext,
-      autoOriented: cleaned.autoOriented,
-      previewBlob,
+      autoOriented: heicAutoOriented || cleaned.autoOriented,
     };
   }
 
-  const scrubbedBytes = await stripLosslessBytes(originalBytes);
-  const { mime, ext } = getMimeForFormat(originalReport.format, originalFile.type);
+  const scrubbedBytes = await stripLosslessBytes(workingBytes);
+  const { mime, ext } = getMimeForFormat(workingFormat);
   const scrubbedBlob = new Blob([scrubbedBytes.slice()], { type: mime });
   const scrubbedReport = await inspectImageBytes(scrubbedBytes);
 
   return {
     scrubbedBlob,
-    scrubbedBytes,
     scrubbedReport,
+    decodedSourceBlob,
     outputExt: ext,
-    autoOriented: false,
-    previewBlob,
+    autoOriented: heicAutoOriented,
   };
 }
 
@@ -137,33 +186,60 @@ export async function processNewFile(
   mode: ScrubMode,
   autoFixOrientation: boolean,
 ): Promise<QueuedFile> {
-  const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${generateRandomHex(8)}`;
-  const originalBytes = new Uint8Array(await file.arrayBuffer());
-  const originalReport = await inspectImageBytes(originalBytes);
-
-  if (originalReport.format === 'unknown') {
-    throw new Error(`Unsupported or unrecognized image format for "${file.name}"`);
+  const displayName = sanitizeDisplayFilename(file.name);
+  if (file.size === 0) {
+    throw new Error(`"${displayName}" is empty (0 bytes)`);
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error(`"${displayName}" exceeds the 100 MB per-file safety limit`);
   }
 
-  const result = await scrubFromSource(file, originalBytes, originalReport, mode, autoFixOrientation);
-  const thumbnailUrl = URL.createObjectURL(result.previewBlob);
-  const scrubbedSize = result.scrubbedBytes.byteLength;
-  const bytesSaved = Math.max(0, originalBytes.byteLength - scrubbedSize);
+  const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${generateRandomHex(8)}`;
+  const originalBytes = new Uint8Array(await file.arrayBuffer());
+
+  if (isAvifHeader(originalBytes)) {
+    throw new Error(`AVIF is not supported for "${displayName}". Supported: JPG, PNG, WEBP, HEIC.`);
+  }
+
+  const originalReport = await inspectImageBytes(originalBytes);
+  const allowIsoHeic =
+    originalReport.format === 'unknown' &&
+    isIsoBmffFtyp(originalBytes) &&
+    (file.type.toLowerCase() === 'image/heic' ||
+      file.type.toLowerCase() === 'image/heif' ||
+      /\.(heic|heif)$/i.test(file.name));
+
+  if (originalReport.format === 'unknown' && !allowIsoHeic) {
+    throw new Error(`Unsupported or unrecognized image format for "${displayName}"`);
+  }
+
+  const result = await scrubFromSource(
+    file,
+    originalBytes,
+    originalReport,
+    null,
+    mode,
+    autoFixOrientation,
+  );
+  const thumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
+  const scrubbedSize = result.scrubbedBlob.size;
+  const sizeDelta = originalBytes.byteLength - scrubbedSize;
+  const bytesSaved = Math.max(0, sizeDelta);
 
   return {
     id,
     originalFile: file,
-    originalName: file.name,
+    originalName: displayName,
     randomizedName: buildRandomizedName(result.outputExt),
-    originalBytes,
+    decodedSourceBlob: result.decodedSourceBlob,
     thumbnailUrl,
     status: 'clean',
     originalReport,
     scrubbedBlob: result.scrubbedBlob,
-    scrubbedBytes: result.scrubbedBytes,
     scrubbedReport: result.scrubbedReport,
     scrubbedSize,
     bytesSaved,
+    sizeDelta,
     appliedMode: mode,
     autoOriented: result.autoOriented,
     outputExt: result.outputExt,
@@ -179,27 +255,33 @@ export async function rescrubQueuedItem(
   mode: ScrubMode,
   autoFixOrientation: boolean,
 ): Promise<QueuedFile> {
+  const originalBytes = new Uint8Array(await item.originalFile.arrayBuffer());
   const result = await scrubFromSource(
     item.originalFile,
-    item.originalBytes,
+    originalBytes,
     item.originalReport,
+    item.decodedSourceBlob,
     mode,
     autoFixOrientation,
   );
-  const scrubbedSize = result.scrubbedBytes.byteLength;
-  const bytesSaved = Math.max(0, item.originalBytes.byteLength - scrubbedSize);
+  const newThumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
+  const scrubbedSize = result.scrubbedBlob.size;
+  const sizeDelta = originalBytes.byteLength - scrubbedSize;
+  const bytesSaved = Math.max(0, sizeDelta);
   const dotIdx = item.randomizedName.lastIndexOf('.');
   const randBase = dotIdx > 0 ? item.randomizedName.slice(0, dotIdx) : item.randomizedName;
 
   return {
     ...item,
     status: 'clean',
+    decodedSourceBlob: result.decodedSourceBlob,
+    thumbnailUrl: newThumbnailUrl,
     randomizedName: `${randBase}.${result.outputExt}`,
     scrubbedBlob: result.scrubbedBlob,
-    scrubbedBytes: result.scrubbedBytes,
     scrubbedReport: result.scrubbedReport,
     scrubbedSize,
     bytesSaved,
+    sizeDelta,
     appliedMode: mode,
     autoOriented: result.autoOriented,
     outputExt: result.outputExt,
@@ -208,10 +290,11 @@ export async function rescrubQueuedItem(
 }
 
 export async function rescanQueuedItem(item: QueuedFile): Promise<QueuedFile> {
-  if (!item.scrubbedBytes) {
+  if (!item.scrubbedBlob) {
     return item;
   }
-  const freshReport = await inspectImageBytes(item.scrubbedBytes);
+  const bytes = new Uint8Array(await item.scrubbedBlob.arrayBuffer());
+  const freshReport = await inspectImageBytes(bytes);
   return {
     ...item,
     scrubbedReport: freshReport,
@@ -225,14 +308,15 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
+  anchor.rel = 'noopener';
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 export function downloadSingleFile(item: QueuedFile, randomize: boolean): void {
-  if (!item.scrubbedBlob) return;
+  if (!item.scrubbedBlob || item.status !== 'clean') return;
   triggerBlobDownload(item.scrubbedBlob, getOutputFilename(item, randomize));
 }
 
@@ -246,16 +330,14 @@ export async function downloadBatchZip(items: QueuedFile[], randomize: boolean):
 
   for (const item of cleanItems) {
     let filename = getOutputFilename(item, randomize);
-    if (usedNames.has(filename)) {
+    while (usedNames.has(filename.toLowerCase())) {
       const dotIdx = filename.lastIndexOf('.');
       const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
       const ext = dotIdx > 0 ? filename.slice(dotIdx) : '';
       filename = `${base}_${generateRandomHex(4)}${ext}`;
     }
-    usedNames.add(filename);
-    if (item.scrubbedBytes) {
-      zip.file(filename, item.scrubbedBytes);
-    } else if (item.scrubbedBlob) {
+    usedNames.add(filename.toLowerCase());
+    if (item.scrubbedBlob) {
       zip.file(filename, item.scrubbedBlob);
     }
   }

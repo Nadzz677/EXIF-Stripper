@@ -25,7 +25,7 @@ export function Navbar({ onOpenLegal }: NavbarProps) {
           </div>
         </div>
 
-        <nav className="flex items-center gap-5 text-sm font-medium text-slate-400">
+        <nav className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-slate-400 sm:gap-5 sm:text-sm">
           <a
             href="#how-it-works"
             className="transition hover:text-slate-100"

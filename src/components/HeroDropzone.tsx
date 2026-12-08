@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ImagePlus, ShieldAlert, UploadCloud, WifiOff } from 'lucide-react';
+import { ImagePlus, Loader2, ShieldAlert, UploadCloud, WifiOff } from 'lucide-react';
 
 interface HeroDropzoneProps {
   onFilesSelected: (files: File[]) => void;
@@ -57,6 +57,9 @@ export function HeroDropzone({
         onDragLeave={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            return;
+          }
           setIsDragging(false);
         }}
         onDrop={(e) => {
@@ -120,7 +123,11 @@ export function HeroDropzone({
               }}
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#10B981] px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-[0_0_24px_rgba(16,185,129,0.28)] transition hover:bg-emerald-400"
             >
-              <ImagePlus className="h-4 w-4" />
+              {isProcessing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ImagePlus className="h-4 w-4" />
+              )}
               <span>{isProcessing ? 'Processing Batch...' : 'Select Photos'}</span>
             </button>
           </div>

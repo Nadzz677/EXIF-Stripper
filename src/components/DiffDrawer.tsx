@@ -22,6 +22,15 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
     .filter(Boolean)
     .join(' | ');
 
+  const scrubbedHasCamera = Boolean(
+    scrubbed &&
+      (scrubbed.cameraMake ||
+        scrubbed.cameraModel ||
+        scrubbed.lensModel ||
+        scrubbed.serialNumber ||
+        scrubbed.hasMakerNote),
+  );
+
   const softwareAndAi = [
     orig.software,
     orig.aiTags.length > 0 ? orig.aiTags.join(', ') : null,
@@ -29,22 +38,35 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
     .filter(Boolean)
     .join(' • ');
 
+  const scrubbedHasSoftwareOrAi = Boolean(
+    scrubbed && (scrubbed.software || scrubbed.aiTags.length > 0),
+  );
+
+  const sizeDelta = item.sizeDelta;
+  const sizeDeltaLabel =
+    item.status !== 'clean'
+      ? 'Scrub failed'
+      : sizeDelta > 0
+        ? `-${formatBytes(sizeDelta)} saved`
+        : sizeDelta < 0
+          ? `+${formatBytes(Math.abs(sizeDelta))} (${orig.format === 'heic' ? 'HEIC→JPG' : 'canvas re-encode'})`
+          : '0 B change';
+
   const rows = [
     {
       label: 'GPS Coordinates',
       before: orig.gps ? orig.gps.formatted : 'None detected',
       beforeExposed: Boolean(orig.gps),
       after: scrubbed?.gps ? scrubbed.gps.formatted : 'STRIPPED (0 bytes)',
+      afterExposed: Boolean(scrubbed?.gps),
       mono: true,
     },
     {
       label: 'Camera & Serial',
       before: cameraAndSerial || 'None detected',
       beforeExposed: Boolean(cameraAndSerial),
-      after:
-        scrubbed && (scrubbed.cameraModel || scrubbed.serialNumber)
-          ? 'Present'
-          : 'STRIPPED (0 bytes)',
+      after: scrubbedHasCamera ? 'Present' : 'STRIPPED (0 bytes)',
+      afterExposed: scrubbedHasCamera,
       mono: Boolean(orig.serialNumber),
     },
     {
@@ -52,28 +74,50 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
       before: orig.dateTime || 'None detected',
       beforeExposed: Boolean(orig.dateTime),
       after: scrubbed?.dateTime || 'STRIPPED (0 bytes)',
+      afterExposed: Boolean(scrubbed?.dateTime),
       mono: true,
     },
     {
       label: 'Software / AI Tags',
       before: softwareAndAi || 'None detected',
       beforeExposed: Boolean(softwareAndAi),
-      after:
-        scrubbed && (scrubbed.software || scrubbed.aiTags.length > 0)
-          ? 'Present'
-          : 'STRIPPED (0 bytes)',
+      after: scrubbedHasSoftwareOrAi ? 'Present' : 'STRIPPED (0 bytes)',
+      afterExposed: scrubbedHasSoftwareOrAi,
       mono: false,
     },
+    ...(orig.hasIccProfile
+      ? [
+          {
+            label: 'ICC Color Profile',
+            before: 'Embedded ICC Profile',
+            beforeExposed: false,
+            after: scrubbed?.hasIccProfile
+              ? 'Preserved (Lossless Color)'
+              : 'STRIPPED (0 bytes)',
+            afterExposed: false,
+            mono: false,
+          },
+        ]
+      : []),
     {
       label: 'File Size',
       before: formatBytes(orig.fileSize),
       beforeExposed: false,
-      after: `${formatBytes(item.scrubbedSize)} (${
-        item.bytesSaved > 0 ? `-${formatBytes(item.bytesSaved)} saved` : '0 B overhead'
-      })`,
+      after: `${formatBytes(item.scrubbedSize)} (${sizeDeltaLabel})`,
+      afterExposed: false,
       mono: true,
     },
   ];
+
+  const beforeBadgeLabel =
+    orig.totalTags > 0
+      ? `${orig.totalTags} ${orig.totalTags === 1 ? 'Tag' : 'Tags'}`
+      : orig.segmentsFound.length > 0
+        ? `${orig.segmentsFound.length} ${orig.segmentsFound.length === 1 ? 'Segment' : 'Segments'}`
+        : '0 Tags';
+
+  const afterRemaining =
+    (scrubbed?.totalTags ?? 0) + (scrubbed?.segmentsFound.length ?? 0);
 
   return (
     <div className="border-t border-[#1E293B] bg-[#090D16]/70 px-4 py-4 sm:px-5">
@@ -87,7 +131,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
             </span>
           </div>
           <span className="rounded-md bg-red-500/15 px-2 py-0.5 font-mono text-xs font-semibold text-red-300">
-            {orig.totalTags} {orig.totalTags === 1 ? 'Tag' : 'Tags'}
+            {beforeBadgeLabel}
           </span>
         </div>
 
@@ -99,7 +143,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
             </span>
           </div>
           <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
-            {scrubbed ? `${scrubbed.totalTags} Tags` : '0 Tags'}
+            {scrubbed ? `${afterRemaining} Tags` : '0 Tags'}
           </span>
         </div>
       </div>
@@ -114,9 +158,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
             <div className="font-medium text-slate-400">{row.label}</div>
 
             <div
-              className={`break-words ${
-                row.mono ? 'font-mono' : ''
-              } ${
+              className={`break-words ${row.mono ? 'font-mono' : ''} ${
                 row.beforeExposed ? 'text-red-300' : 'text-slate-400'
               }`}
             >
@@ -125,7 +167,13 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
 
             <div
               className={`break-words font-mono ${
-                row.label === 'File Size' ? 'text-emerald-300' : 'text-[#10B981]'
+                row.afterExposed
+                  ? 'text-amber-300'
+                  : row.label === 'File Size' && sizeDelta <= 0
+                    ? 'text-slate-300'
+                    : row.label === 'File Size'
+                      ? 'text-emerald-300'
+                      : 'text-[#10B981]'
               }`}
             >
               {row.after}
@@ -190,7 +238,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
                         </span>
                         <span className="font-medium text-slate-200">{tag.name}</span>
                       </div>
-                      <span className="font-mono text-slate-400 break-all">{tag.value}</span>
+                      <span className="break-all font-mono text-slate-400">{tag.value}</span>
                     </div>
                   ))}
                 </div>

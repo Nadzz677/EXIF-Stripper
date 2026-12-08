@@ -45,15 +45,15 @@ export interface QueuedFile {
   originalFile: File;
   originalName: string;
   randomizedName: string;
-  originalBytes: Uint8Array;
+  decodedSourceBlob: Blob | null;
   thumbnailUrl: string;
   status: QueueFileStatus;
   originalReport: MetadataReport;
   scrubbedBlob: Blob | null;
-  scrubbedBytes: Uint8Array | null;
   scrubbedReport: MetadataReport | null;
   scrubbedSize: number;
   bytesSaved: number;
+  sizeDelta: number;
   appliedMode: ScrubMode;
   autoOriented: boolean;
   outputExt: string;

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { FileText, ShieldCheck, X } from 'lucide-react';
 
 interface LegalModalProps {
@@ -8,13 +8,46 @@ interface LegalModalProps {
 }
 
 export function LegalModal({ activeTab, onSwitchTab, onClose }: LegalModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (!activeTab) return;
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    closeButtonRef.current?.focus();
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      previouslyFocused?.focus();
+    };
   }, [activeTab, onClose]);
 
   if (!activeTab) return null;
@@ -28,17 +61,20 @@ export function LegalModal({ activeTab, onSwitchTab, onClose }: LegalModalProps)
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         className="glass-panel max-h-[85vh] w-full max-w-2xl overflow-hidden rounded-2xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" role="tablist" aria-label="Legal documents">
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'privacy'}
               onClick={() => onSwitchTab('privacy')}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'privacy'
-                  ? 'bg-[#10B981]/15 text-[#10B981] border border-emerald-500/30'
+                  ? 'border border-emerald-500/30 bg-[#10B981]/15 text-[#10B981]'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -47,10 +83,12 @@ export function LegalModal({ activeTab, onSwitchTab, onClose }: LegalModalProps)
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={activeTab === 'terms'}
               onClick={() => onSwitchTab('terms')}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 activeTab === 'terms'
-                  ? 'bg-[#10B981]/15 text-[#10B981] border border-emerald-500/30'
+                  ? 'border border-emerald-500/30 bg-[#10B981]/15 text-[#10B981]'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -60,6 +98,7 @@ export function LegalModal({ activeTab, onSwitchTab, onClose }: LegalModalProps)
           </div>
 
           <button
+            ref={closeButtonRef}
             type="button"
             aria-label="Close modal"
             onClick={onClose}

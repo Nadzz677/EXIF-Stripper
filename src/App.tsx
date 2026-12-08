@@ -10,11 +10,22 @@ import {
   downloadBatchZip,
   downloadSingleFile,
   isSupportedImageFile,
+  MAX_QUEUE_FILES,
   processNewFile,
   rescanQueuedItem,
   rescrubQueuedItem,
 } from './engine/fileProcessor';
 import type { QueuedFile, ScrubMode } from './types/exif';
+
+function formatErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err) return err;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    const msg = String((err as { message: unknown }).message);
+    if (msg) return msg;
+  }
+  return fallback;
+}
 
 export function App() {
   const [items, setItems] = useState<QueuedFile[]>([]);
@@ -31,6 +42,13 @@ export function App() {
   const itemsRef = useRef<QueuedFile[]>([]);
   itemsRef.current = items;
 
+  const settingsRef = useRef<{ mode: ScrubMode; autoFixOrientation: boolean }>({
+    mode,
+    autoFixOrientation,
+  });
+  const rescrubGenRef = useRef(0);
+  const clearGenRef = useRef(0);
+
   useEffect(() => {
     return () => {
       for (const item of itemsRef.current) {
@@ -39,64 +57,161 @@ export function App() {
     };
   }, []);
 
-  const handleFilesSelected = useCallback(
-    async (files: File[]) => {
-      const supported = files.filter(isSupportedImageFile);
-      const rejectedCount = files.length - supported.length;
+  const handleFilesSelected = useCallback(async (files: File[]) => {
+    const startClearGen = clearGenRef.current;
+    const supportedAll = files.filter(isSupportedImageFile);
+    const rejectedCount = files.length - supportedAll.length;
+    const remainingSlots = Math.max(0, MAX_QUEUE_FILES - itemsRef.current.length);
+    const overflowCount = Math.max(0, supportedAll.length - remainingSlots);
+    const supported = supportedAll.slice(0, remainingSlots);
 
-      if (rejectedCount > 0) {
-        setUnsupportedNotice(
-          `Skipped ${rejectedCount} unsupported file${rejectedCount === 1 ? '' : 's'}. Supported: JPG, PNG, WEBP, HEIC.`,
-        );
-      } else {
-        setUnsupportedNotice(null);
-      }
+    const notices: string[] = [];
+    if (rejectedCount > 0) {
+      notices.push(
+        `Skipped ${rejectedCount} unsupported file${rejectedCount === 1 ? '' : 's'} (supported: JPG, PNG, WEBP, HEIC)`,
+      );
+    }
+    if (overflowCount > 0) {
+      notices.push(
+        `Queue limit reached (${MAX_QUEUE_FILES} photos max); skipped ${overflowCount} extra file${overflowCount === 1 ? '' : 's'}`,
+      );
+    }
 
-      if (supported.length === 0) return;
+    if (supported.length === 0) {
+      setUnsupportedNotice(notices.length > 0 ? notices.join(' • ') : null);
+      return;
+    }
 
-      setIsProcessing(true);
-      try {
-        const processed: QueuedFile[] = [];
-        const errors: string[] = [];
+    setIsProcessing(true);
+    try {
+      const processed: QueuedFile[] = [];
+      const errors: string[] = [];
 
-        for (const file of supported) {
-          try {
-            const item = await processNewFile(file, mode, autoFixOrientation);
-            processed.push(item);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : `Failed to process ${file.name}`;
-            errors.push(msg);
+      for (const file of supported) {
+        if (clearGenRef.current !== startClearGen) {
+          break;
+        }
+        try {
+          const snap = settingsRef.current;
+          let item = await processNewFile(file, snap.mode, snap.autoFixOrientation);
+
+          // If settings changed while this file was processing, re-scrub to latest settings
+          const latest = settingsRef.current;
+          if (item.appliedMode !== latest.mode || snap.autoFixOrientation !== latest.autoFixOrientation) {
+            const oldUrl = item.thumbnailUrl;
+            item = await rescrubQueuedItem(item, latest.mode, latest.autoFixOrientation);
+            URL.revokeObjectURL(oldUrl);
           }
-        }
 
-        if (errors.length > 0) {
-          setUnsupportedNotice(errors[0]);
+          if (clearGenRef.current !== startClearGen) {
+            URL.revokeObjectURL(item.thumbnailUrl);
+            break;
+          }
+          processed.push(item);
+        } catch (err) {
+          errors.push(formatErrorMessage(err, `Failed to process ${file.name}`));
         }
-
-        if (processed.length > 0) {
-          setItems((prev) => [...prev, ...processed]);
-          setActiveId((prev) => prev ?? processed[0].id);
-        }
-      } finally {
-        setIsProcessing(false);
       }
-    },
-    [mode, autoFixOrientation],
-  );
+
+      if (errors.length > 0) {
+        notices.push(
+          errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more error${errors.length === 2 ? '' : 's'})`,
+        );
+      }
+      setUnsupportedNotice(notices.length > 0 ? notices.join(' • ') : null);
+
+      if (processed.length > 0 && clearGenRef.current === startClearGen) {
+        setItems((prev) => [...prev, ...processed]);
+        setActiveId((prev) => prev ?? processed[0].id);
+      }
+    } finally {
+      setIsProcessing(false);
+    }
+  }, []);
 
   const applySettingsRescrub = useCallback(
     async (nextMode: ScrubMode, nextOrientation: boolean) => {
       const current = itemsRef.current;
       if (current.length === 0) return;
 
+      const gen = ++rescrubGenRef.current;
       setIsRescrubbing(true);
+
+      const results = new Map<string, QueuedFile>();
+      const errors: string[] = [];
+
       try {
-        const updated = await Promise.all(
-          current.map((item) => rescrubQueuedItem(item, nextMode, nextOrientation)),
-        );
-        setItems(updated);
+        const CONCURRENCY = 3;
+        for (let i = 0; i < current.length; i += CONCURRENCY) {
+          if (gen !== rescrubGenRef.current) break;
+          const batch = current.slice(i, i + CONCURRENCY);
+          const settled = await Promise.allSettled(
+            batch.map((item) => rescrubQueuedItem(item, nextMode, nextOrientation)),
+          );
+          for (let j = 0; j < settled.length; j++) {
+            const outcome = settled[j];
+            const orig = batch[j];
+            if (outcome.status === 'fulfilled') {
+              results.set(orig.id, outcome.value);
+            } else {
+              const msg = formatErrorMessage(
+                outcome.reason,
+                `Failed to re-scrub ${orig.originalName}`,
+              );
+              errors.push(msg);
+              results.set(orig.id, {
+                ...orig,
+                status: 'error',
+                scrubbedBlob: null,
+                scrubbedReport: null,
+                error: msg,
+              });
+            }
+          }
+        }
+
+        if (gen !== rescrubGenRef.current) {
+          for (const item of results.values()) {
+            if (!itemsRef.current.some((cur) => cur.thumbnailUrl === item.thumbnailUrl)) {
+              URL.revokeObjectURL(item.thumbnailUrl);
+            }
+          }
+          return;
+        }
+
+        if (errors.length > 0) {
+          setUnsupportedNotice(
+            errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`,
+          );
+        }
+
+        setItems((prev) => {
+          const prevIds = new Set(prev.map((p) => p.id));
+          for (const [id, nextItem] of results) {
+            if (!prevIds.has(id)) {
+              const wasExisting = current.find((c) => c.id === id)?.thumbnailUrl === nextItem.thumbnailUrl;
+              if (!wasExisting) {
+                URL.revokeObjectURL(nextItem.thumbnailUrl);
+              }
+            }
+          }
+
+          return prev.map((existing) => {
+            const nextItem = results.get(existing.id);
+            if (!nextItem) return existing;
+            if (existing.thumbnailUrl && existing.thumbnailUrl !== nextItem.thumbnailUrl) {
+              URL.revokeObjectURL(existing.thumbnailUrl);
+            }
+            return {
+              ...nextItem,
+              expanded: existing.expanded,
+            };
+          });
+        });
       } finally {
-        setIsRescrubbing(false);
+        if (gen === rescrubGenRef.current) {
+          setIsRescrubbing(false);
+        }
       }
     },
     [],
@@ -105,12 +220,14 @@ export function App() {
   const handleModeChange = (nextMode: ScrubMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
+    settingsRef.current = { mode: nextMode, autoFixOrientation };
     void applySettingsRescrub(nextMode, autoFixOrientation);
   };
 
   const handleToggleOrientation = () => {
     const next = !autoFixOrientation;
     setAutoFixOrientation(next);
+    settingsRef.current = { mode, autoFixOrientation: next };
     void applySettingsRescrub(mode, next);
   };
 
@@ -128,32 +245,47 @@ export function App() {
   };
 
   const handleRemoveItem = (id: string) => {
-    setItems((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
-        URL.revokeObjectURL(target.thumbnailUrl);
-      }
-      const next = prev.filter((item) => item.id !== id);
-      if (activeId === id) {
-        setActiveId(next[0]?.id ?? null);
-      }
-      return next;
-    });
+    const current = itemsRef.current;
+    const target = current.find((item) => item.id === id);
+    if (target) {
+      URL.revokeObjectURL(target.thumbnailUrl);
+    }
+    const next = current.filter((item) => item.id !== id);
+    setItems(next);
+    if (activeId === id || (activeId && !next.some((item) => item.id === activeId))) {
+      setActiveId(next[0]?.id ?? null);
+    }
   };
 
   const handleClearQueue = () => {
-    for (const item of items) {
+    clearGenRef.current += 1;
+    rescrubGenRef.current += 1;
+    setIsRescrubbing(false);
+    for (const item of itemsRef.current) {
       URL.revokeObjectURL(item.thumbnailUrl);
     }
     setItems([]);
     setActiveId(null);
+    setUnsupportedNotice(null);
   };
 
   const handleRescan = async (id: string) => {
     const target = itemsRef.current.find((item) => item.id === id);
-    if (!target) return;
+    if (!target || !target.scrubbedBlob) return;
     const rescanned = await rescanQueuedItem(target);
-    setItems((prev) => prev.map((item) => (item.id === id ? rescanned : item)));
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id || item.scrubbedBlob !== target.scrubbedBlob) {
+          return item;
+        }
+        return {
+          ...item,
+          scrubbedReport: rescanned.scrubbedReport,
+          rescanCount: item.rescanCount + 1,
+          lastRescannedAt: rescanned.lastRescannedAt,
+        };
+      }),
+    );
   };
 
   const handleDownloadSingle = (item: QueuedFile) => {
