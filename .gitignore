@@ -1,0 +1,16 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+*.local
+
+# Rust / WASM build artifacts
+exifzero-wasm/target/
+exifzero-wasm/pkg/
+
+# Generated local test fixtures (regenerate via `node scripts/generate-test-images.mjs`)
+test-images/
+
+# Logs & OS files
+npm-debug.log*
+.DS_Store
+Thumbs.db

@@ -1,0 +1,18 @@
+{
+  "name": "ExifZero — Local Photo EXIF & Metadata Stripper",
+  "short_name": "ExifZero",
+  "description": "100% client-side, zero-server-upload photo EXIF, GPS, XMP, and AI metadata stripper powered by Rust & WebAssembly.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#090D16",
+  "theme_color": "#090D16",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
