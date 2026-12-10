@@ -34,7 +34,7 @@ export function HeroDropzone({
 
         <p className="mx-auto mt-4 max-w-2xl text-base leading-relaxed text-slate-400 sm:text-lg">
           Powered by a compiled Rust &amp; WebAssembly binary engine running purely inside browser
-          memory. Turn off your Wi-Fi to verify—your photos never leave your device.
+          memory. Turn off your Wi-Fi to verify that your photos never leave your device.
         </p>
       </div>
 

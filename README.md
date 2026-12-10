@@ -1,4 +1,4 @@
-# ExifZero — 100% Client-Side EXIF & Metadata Stripper
+# ExifZero: 100% Client-Side EXIF & Metadata Stripper
 
 [![Live App](https://img.shields.io/badge/Live_Demo-GitHub_Pages-10B981?style=for-the-badge&logo=github)](https://nadzz677.github.io/EXIF-Stripper/)
 [![Rust + WASM](https://img.shields.io/badge/Engine-Rust_%2B_WebAssembly-F59E0B?style=for-the-badge&logo=rust)](exifzero-wasm/)
@@ -19,12 +19,12 @@ ExifZero is built for journalists, researchers, investigators, and privacy-consc
 
 - **100% In-Memory Processing:** Dropped photos (`JPG`, `PNG`, `WEBP`, `HEIC`) are read into volatile browser memory (`ArrayBuffer` / `Uint8Array`) and processed locally. **Zero bytes** ever leave your device.
 - **No Database, No Storage, No Telemetry:** No cookies, no analytics, no `localStorage` photo caching, and no backend API. Object URLs for thumbnails and downloads exist only in your active tab and are revoked automatically.
-- **Enforced by Content-Security-Policy:** Production builds ship with a strict `<meta>` CSP (`default-src 'none'`, `connect-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `form-action 'none'`) and **self-hosted fonts** (`@fontsource/inter`, `@fontsource/jetbrains-mono`)—making zero external network requests even on initial page load.
+- **Enforced by Content-Security-Policy:** Production builds ship with a strict `<meta>` CSP (`default-src 'none'`, `connect-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `form-action 'none'`) and **self-hosted fonts** (`@fontsource/inter`, `@fontsource/jetbrains-mono`), making zero external network requests even on initial page load.
 - **Offline PWA Support:** A build-hashed Service Worker caches the app shell, Web Worker, and `.wasm` engine so you can load the site, **turn off your Wi-Fi / enable Airplane Mode**, and continue scrubbing photos completely offline.
-- **100% Offline GPS Radar:** Exposed coordinates are plotted on a pure SVG concentric radar (`Zero External Map Requests`)—never loading external map tiles that could leak your photo's location to map providers.
+- **100% Offline GPS Radar:** Exposed coordinates are plotted on a pure SVG concentric radar (`Zero External Map Requests`), so it never loads external map tiles that could leak your photo's location to map providers.
 
 ### How to Independently Verify Zero Leaks
-1. Open **DevTools (`F12`) → Network** (or disconnect Wi-Fi) before dropping photos—confirm **0 network requests** occur during inspection, scrubbing, or `.ZIP` export.
+1. Open **DevTools (`F12`) → Network** (or disconnect Wi-Fi) before dropping photos to confirm **0 network requests** occur during inspection, scrubbing, or `.ZIP` export.
 2. Click **`Re-Scan`** on any scrubbed card (or re-drop the downloaded file into ExifZero) to re-run the Rust/WASM parser against the output blob and confirm **`Verified Clean (0 Tags)`**.
 3. Run `exiftool -G -a -s downloaded_clean.jpg` locally to verify `[EXIF]`, `[GPS]`, `[XMP]`, `[IPTC]`, and `[MakerNotes]` are completely absent.
 
@@ -35,7 +35,7 @@ ExifZero is built for journalists, researchers, investigators, and privacy-consc
 | Feature | Description |
 | :--- | :--- |
 | **Lossless Binary Surgery (Rust/WASM)** | Parses and excises metadata segments directly at the byte level without re-encoding image pixels (`0%` quality loss). |
-| **Deep Pixel Clean + Auto-Orientation** | Reads EXIF Orientation (`1–8`), applies the exact inverse HTML5 Canvas transform so portrait phone photos stay upright, redraws raw pixels onto a sterile canvas (wiping ICC profiles, non-standard markers, and C2PA data), and re-verifies the output through WASM. |
+| **Deep Pixel Clean + Auto-Orientation** | Reads EXIF Orientation (`1 to 8`), applies the exact inverse HTML5 Canvas transform so portrait phone photos stay upright, redraws raw pixels onto a sterile canvas (wiping ICC profiles, non-standard markers, and C2PA data), and re-verifies the output through WASM. |
 | **HEIC Support** | Inspects embedded EXIF/XMP inside `.heic`/`.heif` containers before converting locally (`createImageBitmap` / CSP-safe `heic2any`) into clean `.jpg` outputs without double-rotating `irot` portrait photos. |
 | **Privacy X-Ray & Diff Drawer** | Side-by-side `ORIGINAL (BEFORE)` vs. `SCRUBBED (AFTER)` table showing GPS coordinates, camera make/model/serial, timestamps, software/AI tags, ICC status, stripped container names, and exact size delta. |
 | **Risk Classification** | Flags `High Risk: GPS + Serial Exposed`, `Medium Risk: Device + Timestamp` / `Software / AI Tags`, and `Verified Clean (0 Tags)`. |

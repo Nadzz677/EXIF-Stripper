@@ -8,11 +8,11 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What is the difference between Lossless Binary Surgery and Deep Pixel Clean?',
-    a: 'Lossless Binary Surgery parses JPEG (APP1, APP13, COM), WebP (EXIF, XMP, VP8X flags), and PNG (eXIf, tEXt, iTXt, zTXt, tIME) byte buffers directly and strips metadata chunks without touching pixel data—preserving 100% original image quality. Deep Pixel Clean decodes raw pixels onto a clean HTML5 canvas, bakes orientation upright, and exports a brand-new image file to eradicate even ICC profiles or non-standard markers.',
+    a: 'Lossless Binary Surgery parses JPEG (APP1, APP13, COM), WebP (EXIF, XMP, VP8X flags), and PNG (eXIf, tEXt, iTXt, zTXt, tIME) byte buffers directly and strips metadata chunks without touching pixel data, preserving 100% original image quality. Deep Pixel Clean decodes raw pixels onto a clean HTML5 canvas, bakes orientation upright, and exports a brand-new image file to eradicate even ICC profiles or non-standard markers.',
   },
   {
     q: 'Will stripping EXIF metadata make my portrait smartphone photos rotate sideways?',
-    a: 'Not when "Auto-Fix Portrait Orientation" is enabled. ExifZero reads the EXIF Orientation tag (1–8) before removing metadata and applies the exact inverse transform so portrait photos remain upright in every viewer.',
+    a: 'Not when "Auto-Fix Portrait Orientation" is enabled. ExifZero reads the EXIF Orientation tag (values 1 to 8) before removing metadata and applies the exact inverse transform so portrait photos remain upright in every viewer.',
   },
   {
     q: 'How does the Re-Scan button verify that 0 tags remain?',

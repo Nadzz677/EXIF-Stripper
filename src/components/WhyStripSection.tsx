@@ -13,7 +13,7 @@ const REASONS = [
     accent: 'text-[#F59E0B] bg-amber-500/10 border-amber-500/25',
     title: 'Prevent Device Fingerprinting',
     description:
-      'Cameras and phones silently write device make, model, lens specs, vendor MakerNotes, and body serial numbers—allowing trackers to link anonymous uploads back to the exact same hardware.',
+      'Cameras and phones silently write device make, model, lens specs, vendor MakerNotes, and body serial numbers, allowing trackers to link anonymous uploads back to the exact same hardware.',
   },
   {
     icon: Lock,

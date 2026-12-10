@@ -1,5 +1,5 @@
 {
-  "name": "ExifZero — Local Photo EXIF & Metadata Stripper",
+  "name": "ExifZero: Local Photo EXIF & Metadata Stripper",
   "short_name": "ExifZero",
   "description": "100% client-side, zero-server-upload photo EXIF, GPS, XMP, and AI metadata stripper powered by Rust & WebAssembly.",
   "start_url": "./",
