@@ -13,6 +13,7 @@ interface FileQueueProps {
   onClearQueue: () => void;
   onRescan: (id: string) => Promise<void>;
   onDownloadSingle: (item: QueuedFile) => void;
+  onRandomizeOne: (id: string) => void;
   onRemove: (id: string) => void;
 }
 
@@ -26,6 +27,7 @@ export function FileQueue({
   onClearQueue,
   onRescan,
   onDownloadSingle,
+  onRandomizeOne,
   onRemove,
 }: FileQueueProps) {
   const allExpanded = items.length > 0 && items.every((item) => item.expanded);
@@ -117,6 +119,7 @@ export function FileQueue({
               onToggleExpand={onToggleExpand}
               onRescan={onRescan}
               onDownload={onDownloadSingle}
+              onRandomizeOne={onRandomizeOne}
               onRemove={onRemove}
             />
           ))}

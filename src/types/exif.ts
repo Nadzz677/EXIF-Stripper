@@ -18,6 +18,18 @@ export interface GpsData {
   formatted: string;
 }
 
+export interface TechnicalInfo {
+  width: number | null;
+  height: number | null;
+  bitDepth: number | null;
+  colorType: string | null;
+  encoding: string | null;
+  dpi: string | null;
+  colorSpace: string | null;
+  hasAlpha: boolean | null;
+  isAnimated: boolean | null;
+}
+
 export interface MetadataReport {
   format: 'jpeg' | 'png' | 'webp' | 'heic' | 'unknown';
   fileSize: number;
@@ -36,6 +48,7 @@ export interface MetadataReport {
   aiTags: string[];
   orientation: number;
   hasIccProfile: boolean;
+  technical: TechnicalInfo;
   segmentsFound: string[];
   tags: ExtractedTag[];
 }

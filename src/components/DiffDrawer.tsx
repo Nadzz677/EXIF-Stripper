@@ -1,10 +1,51 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, ShieldCheck, ShieldX } from 'lucide-react';
 import { formatBytes } from '../engine/fileProcessor';
-import type { QueuedFile } from '../types/exif';
+import type { MetadataReport, QueuedFile } from '../types/exif';
 
 interface DiffDrawerProps {
   item: QueuedFile;
+}
+
+interface DiffRow {
+  label: string;
+  kind: 'risky' | 'safe';
+  before: string;
+  beforeExposed: boolean;
+  after: string;
+  afterExposed: boolean;
+  mono: boolean;
+}
+
+function formatDimensions(report: MetadataReport | null): string {
+  const tech = report?.technical;
+  if (!tech || tech.width === null || tech.height === null) {
+    return 'Container-decoded';
+  }
+  return `${tech.width} × ${tech.height} px`;
+}
+
+function formatEncodingAndColor(report: MetadataReport | null): string {
+  if (!report) return 'Unavailable';
+  const tech = report.technical;
+  const parts: string[] = [report.format.toUpperCase()];
+  const colorParts: string[] = [];
+  if (tech.bitDepth !== null) colorParts.push(`${tech.bitDepth}-bit`);
+  if (tech.colorType) colorParts.push(tech.colorType);
+  if (colorParts.length > 0) parts.push(colorParts.join(' '));
+  if (tech.encoding) parts.push(tech.encoding);
+  if (tech.hasAlpha) parts.push('Alpha');
+  if (tech.isAnimated) parts.push('Animated');
+  return parts.join(' • ');
+}
+
+function formatColorSpaceAndDpi(report: MetadataReport | null): string {
+  const tech = report?.technical;
+  if (!tech) return 'Standard';
+  const parts: string[] = [];
+  if (tech.colorSpace) parts.push(tech.colorSpace);
+  if (tech.dpi) parts.push(tech.dpi);
+  return parts.length > 0 ? parts.join(' • ') : 'Standard / Unspecified';
 }
 
 export function DiffDrawer({ item }: DiffDrawerProps) {
@@ -52,9 +93,10 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
           ? `+${formatBytes(Math.abs(sizeDelta))} (${orig.format === 'heic' ? 'HEIC→JPG' : 'canvas re-encode'})`
           : '0 B change';
 
-  const rows = [
+  const riskyRows: DiffRow[] = [
     {
       label: 'GPS Coordinates',
+      kind: 'risky',
       before: orig.gps ? orig.gps.formatted : 'None detected',
       beforeExposed: Boolean(orig.gps),
       after: scrubbed?.gps ? scrubbed.gps.formatted : 'STRIPPED (0 bytes)',
@@ -63,6 +105,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
     },
     {
       label: 'Camera & Serial',
+      kind: 'risky',
       before: cameraAndSerial || 'None detected',
       beforeExposed: Boolean(cameraAndSerial),
       after: scrubbedHasCamera ? 'Present' : 'STRIPPED (0 bytes)',
@@ -71,6 +114,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
     },
     {
       label: 'Date & Time',
+      kind: 'risky',
       before: orig.dateTime || 'None detected',
       beforeExposed: Boolean(orig.dateTime),
       after: scrubbed?.dateTime || 'STRIPPED (0 bytes)',
@@ -79,16 +123,51 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
     },
     {
       label: 'Software / AI Tags',
+      kind: 'risky',
       before: softwareAndAi || 'None detected',
       beforeExposed: Boolean(softwareAndAi),
       after: scrubbedHasSoftwareOrAi ? 'Present' : 'STRIPPED (0 bytes)',
       afterExposed: scrubbedHasSoftwareOrAi,
       mono: false,
     },
+  ];
+
+  const safeRows: DiffRow[] = [
+    {
+      label: 'Dimensions',
+      kind: 'safe',
+      before:
+        orig.technical.width !== null
+          ? formatDimensions(orig)
+          : formatDimensions(scrubbed),
+      beforeExposed: false,
+      after: scrubbed ? formatDimensions(scrubbed) : 'Unavailable',
+      afterExposed: false,
+      mono: true,
+    },
+    {
+      label: 'Format & Color',
+      kind: 'safe',
+      before: formatEncodingAndColor(orig),
+      beforeExposed: false,
+      after: scrubbed ? formatEncodingAndColor(scrubbed) : 'Unavailable',
+      afterExposed: false,
+      mono: false,
+    },
+    {
+      label: 'Color Space & DPI',
+      kind: 'safe',
+      before: formatColorSpaceAndDpi(orig),
+      beforeExposed: false,
+      after: scrubbed ? formatColorSpaceAndDpi(scrubbed) : 'Unavailable',
+      afterExposed: false,
+      mono: false,
+    },
     ...(orig.hasIccProfile
       ? [
           {
             label: 'ICC Color Profile',
+            kind: 'safe' as const,
             before: 'Embedded ICC Profile',
             beforeExposed: false,
             after: scrubbed?.hasIccProfile
@@ -101,6 +180,7 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
       : []),
     {
       label: 'File Size',
+      kind: 'safe',
       before: formatBytes(orig.fileSize),
       beforeExposed: false,
       after: `${formatBytes(item.scrubbedSize)} (${sizeDeltaLabel})`,
@@ -108,6 +188,8 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
       mono: true,
     },
   ];
+
+  const allRows = [...riskyRows, ...safeRows];
 
   const beforeBadgeLabel =
     orig.totalTags > 0
@@ -148,38 +230,58 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
         </div>
       </div>
 
-      {/* Comparison Rows */}
+      {/* Comparison Rows: Risky (red-tinted front) + Safe (normal white) */}
       <div className="mt-3 divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/50">
-        {rows.map((row) => (
-          <div
-            key={row.label}
-            className="grid grid-cols-1 gap-2 px-3.5 py-2.5 text-xs md:grid-cols-[150px_1fr_1fr] md:items-center md:gap-4"
-          >
-            <div className="font-medium text-slate-400">{row.label}</div>
-
+        {allRows.map((row) => {
+          const isRisky = row.kind === 'risky';
+          return (
             <div
-              className={`break-words ${row.mono ? 'font-mono' : ''} ${
-                row.beforeExposed ? 'text-red-300' : 'text-slate-400'
+              key={row.label}
+              className={`grid grid-cols-1 gap-2 border-l-2 px-3.5 py-2.5 text-xs md:grid-cols-[160px_1fr_1fr] md:items-center md:gap-4 ${
+                isRisky
+                  ? 'border-l-red-500/70 bg-red-500/[0.03]'
+                  : 'border-l-slate-700/60'
               }`}
             >
-              {row.before}
-            </div>
+              <div
+                className={`flex items-center gap-2 font-medium ${
+                  isRisky ? 'text-red-300' : 'text-slate-100'
+                }`}
+              >
+                {isRisky && (
+                  <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[#EF4444]" />
+                )}
+                <span>{row.label}</span>
+              </div>
 
-            <div
-              className={`break-words font-mono ${
-                row.afterExposed
-                  ? 'text-amber-300'
-                  : row.label === 'File Size' && sizeDelta <= 0
-                    ? 'text-slate-300'
-                    : row.label === 'File Size'
-                      ? 'text-emerald-300'
+              <div
+                className={`break-words ${row.mono ? 'font-mono' : ''} ${
+                  isRisky
+                    ? row.beforeExposed
+                      ? 'text-red-300'
+                      : 'text-slate-400'
+                    : 'text-slate-200'
+                }`}
+              >
+                {row.before}
+              </div>
+
+              <div
+                className={`break-words ${row.mono || isRisky ? 'font-mono' : ''} ${
+                  isRisky
+                    ? row.afterExposed
+                      ? 'text-amber-300'
                       : 'text-[#10B981]'
-              }`}
-            >
-              {row.after}
+                    : row.label === 'File Size' && sizeDelta > 0
+                      ? 'text-emerald-300'
+                      : 'text-slate-200'
+                }`}
+              >
+                {row.after}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Removed Segments + Raw Tag Breakdown */}

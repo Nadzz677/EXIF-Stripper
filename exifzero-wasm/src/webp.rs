@@ -35,7 +35,45 @@ pub fn inspect_webp(data: &[u8], report: &mut MetadataReport) {
         let total_chunk_bytes = 8usize.saturating_add(padded_size);
 
         match fourcc {
-            b"VP8 " | b"VP8L" | b"ALPH" => {}
+            b"VP8 " => {
+                if payload.len() >= 10 && payload[3..6] == [0x9D, 0x01, 0x2A] {
+                    let w = (u16::from_le_bytes([payload[6], payload[7]]) & 0x3FFF) as u32;
+                    let h = (u16::from_le_bytes([payload[8], payload[9]]) & 0x3FFF) as u32;
+                    if report.technical.width.is_none() {
+                        report.technical.width = Some(w);
+                        report.technical.height = Some(h);
+                    }
+                    report.technical.bit_depth.get_or_insert(8);
+                    report.technical.color_type.get_or_insert_with(|| "YCbCr".to_string());
+                    report.technical.encoding.get_or_insert_with(|| "Lossy (VP8)".to_string());
+                    report.technical.has_alpha.get_or_insert(false);
+                }
+            }
+            b"VP8L" => {
+                if payload.len() >= 5 && payload[0] == 0x2F {
+                    let bits = u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]);
+                    let w = (bits & 0x3FFF) + 1;
+                    let h = ((bits >> 14) & 0x3FFF) + 1;
+                    let alpha = ((bits >> 28) & 1) == 1;
+                    if report.technical.width.is_none() {
+                        report.technical.width = Some(w);
+                        report.technical.height = Some(h);
+                    }
+                    report.technical.bit_depth.get_or_insert(8);
+                    report.technical.has_alpha.get_or_insert(alpha);
+                    report
+                        .technical
+                        .color_type
+                        .get_or_insert_with(|| if alpha { "RGBA" } else { "RGB" }.to_string());
+                    report
+                        .technical
+                        .encoding
+                        .get_or_insert_with(|| "Lossless (VP8L)".to_string());
+                }
+            }
+            b"ALPH" => {
+                report.technical.has_alpha = Some(true);
+            }
             b"ANIM" => {
                 if payload.len() != 6 {
                     report.add_segment("ANIM (Malformed)", total_chunk_bytes);
@@ -45,9 +83,24 @@ pub fn inspect_webp(data: &[u8], report: &mut MetadataReport) {
                         "Malformed ANIM Chunk",
                         &format!("{chunk_size} bytes"),
                     );
+                } else {
+                    report.technical.is_animated = Some(true);
+                    report.technical.encoding = Some("Animated WebP".to_string());
                 }
             }
             b"VP8X" => {
+                if payload.len() >= 10 {
+                    let w = 1 + u32::from_le_bytes([payload[4], payload[5], payload[6], 0]);
+                    let h = 1 + u32::from_le_bytes([payload[7], payload[8], payload[9], 0]);
+                    report.technical.width = Some(w);
+                    report.technical.height = Some(h);
+                    report.technical.has_alpha = Some((payload[0] & 0x10) != 0);
+                    let anim = (payload[0] & 0x02) != 0;
+                    report.technical.is_animated = Some(anim);
+                    if anim {
+                        report.technical.encoding = Some("Animated WebP".to_string());
+                    }
+                }
                 if payload.len() < 10
                     || payload.len() > 10
                     || (payload[0] & 0xC1) != 0

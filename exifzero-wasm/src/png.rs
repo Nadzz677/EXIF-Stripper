@@ -129,6 +129,76 @@ pub fn inspect_png(data: &[u8], report: &mut MetadataReport) {
                 }
                 break;
             }
+            b"IHDR" => {
+                if payload.len() == 13 {
+                    let w = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                    let h = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
+                    let bit_depth = payload[8];
+                    let ctype = payload[9];
+                    report.technical.width = Some(w);
+                    report.technical.height = Some(h);
+                    report.technical.bit_depth = Some(bit_depth);
+                    report.technical.has_alpha = Some(ctype == 4 || ctype == 6);
+                    report.technical.color_type = Some(match ctype {
+                        0 => "Grayscale".to_string(),
+                        2 => "RGB".to_string(),
+                        3 => "Indexed".to_string(),
+                        4 => "Grayscale + Alpha".to_string(),
+                        6 => "RGBA".to_string(),
+                        _ => format!("Type {ctype}"),
+                    });
+                    if report.technical.encoding.is_none() {
+                        report.technical.encoding = Some("PNG Deflate".to_string());
+                    }
+                } else {
+                    report.add_segment("IHDR (Invalid)", total_chunk_bytes);
+                    report.add_tag("other", "PNG Chunk", "IHDR", "Malformed IHDR");
+                }
+            }
+            b"pHYs" => {
+                if payload.len() == 9 {
+                    let ppu_x = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
+                    let ppu_y = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
+                    if payload[8] == 1 && ppu_x > 0 && ppu_y > 0 {
+                        let dx = ((ppu_x as f64) / 39.3700787).round() as u32;
+                        let dy = ((ppu_y as f64) / 39.3700787).round() as u32;
+                        report.technical.dpi = Some(format!("{dx} × {dy} DPI"));
+                    }
+                } else {
+                    report.add_segment("pHYs", total_chunk_bytes);
+                    report.add_tag("other", "PNG Chunk", "pHYs", "Malformed pHYs");
+                }
+            }
+            b"sRGB" => {
+                if payload.len() == 1 {
+                    report.technical.color_space = Some("sRGB".to_string());
+                } else {
+                    report.add_segment("sRGB", total_chunk_bytes);
+                    report.add_tag("other", "PNG Chunk", "sRGB", "Malformed sRGB");
+                }
+            }
+            b"gAMA" => {
+                if payload.len() == 4 {
+                    if report.technical.color_space.is_none() {
+                        let gamma = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]])
+                            as f64
+                            / 100_000.0;
+                        report.technical.color_space = Some(format!("Gamma {gamma:.4}"));
+                    }
+                } else {
+                    report.add_segment("gAMA", total_chunk_bytes);
+                    report.add_tag("other", "PNG Chunk", "gAMA", "Malformed gAMA");
+                }
+            }
+            b"acTL" => {
+                if payload.len() == 8 {
+                    report.technical.is_animated = Some(true);
+                    report.technical.encoding = Some("APNG".to_string());
+                } else {
+                    report.add_segment("acTL", total_chunk_bytes);
+                    report.add_tag("other", "PNG Chunk", "acTL", "Malformed acTL");
+                }
+            }
             _ => {
                 if !is_safe_preserved_png_chunk(chunk_type, payload) {
                     let name = String::from_utf8_lossy(chunk_type).to_string();

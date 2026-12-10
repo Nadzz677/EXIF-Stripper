@@ -1,4 +1,5 @@
-import { Archive, Cpu, Layers, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { Archive, Cpu, Layers, Loader2, Shuffle } from 'lucide-react';
 import type { QueuedFile, ScrubMode } from '../types/exif';
 import { ExposedGpsRadar } from './ExposedGpsRadar';
 
@@ -7,6 +8,7 @@ interface ControlPanelProps {
   onModeChange: (mode: ScrubMode) => void;
   randomizeFilenames: boolean;
   onToggleRandomize: () => void;
+  onRandomizeAll: () => void;
   autoFixOrientation: boolean;
   onToggleOrientation: () => void;
   items: QueuedFile[];
@@ -22,6 +24,7 @@ export function ControlPanel({
   onModeChange,
   randomizeFilenames,
   onToggleRandomize,
+  onRandomizeAll,
   autoFixOrientation,
   onToggleOrientation,
   items,
@@ -31,7 +34,14 @@ export function ControlPanel({
   isDownloadingZip,
   isRescrubbing,
 }: ControlPanelProps) {
+  const [justRandomized, setJustRandomized] = useState(false);
   const cleanCount = items.filter((i) => i.status === 'clean' && i.scrubbedBlob).length;
+
+  const handleRandomizeClick = () => {
+    onRandomizeAll();
+    setJustRandomized(true);
+    setTimeout(() => setJustRandomized(false), 900);
+  };
 
   return (
     <aside className="glass-panel space-y-5 rounded-2xl p-5 lg:sticky lg:top-20">
@@ -102,34 +112,47 @@ export function ControlPanel({
         onSelect={onSelectItem}
       />
 
-      {/* Privacy & Output Toggles */}
+      {/* Privacy & Output Controls */}
       <div className="space-y-3 rounded-xl border border-slate-800/90 bg-slate-950/50 p-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
             <div className="text-xs font-semibold text-slate-200">Randomize Filenames</div>
             <div className="mt-0.5 text-[11px] text-slate-400">
               Rename outputs like{' '}
               <span className="font-mono text-emerald-300">clean_a8f92b.jpg</span>
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={randomizeFilenames}
-            aria-label="Randomize Filenames"
-            onClick={onToggleRandomize}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition ${
-              randomizeFilenames
-                ? 'border-emerald-400/50 bg-[#10B981]'
-                : 'border-slate-700 bg-slate-800'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
-                randomizeFilenames ? 'translate-x-6' : 'translate-x-1'
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRandomizeClick}
+              title="Enable and generate fresh random filenames for all queued photos"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+              <Shuffle className="h-3 w-3" />
+              <span>{justRandomized ? 'Randomized!' : 'Randomize'}</span>
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={randomizeFilenames}
+              aria-label="Randomize Filenames"
+              onClick={onToggleRandomize}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition ${
+                randomizeFilenames
+                  ? 'border-emerald-400/50 bg-[#10B981]'
+                  : 'border-slate-700 bg-slate-800'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                  randomizeFilenames ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         <div className="h-px bg-slate-800/80" />

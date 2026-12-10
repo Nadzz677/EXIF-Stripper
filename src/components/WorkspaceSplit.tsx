@@ -19,6 +19,8 @@ interface WorkspaceSplitProps {
   onRemove: (id: string) => void;
   onModeChange: (mode: ScrubMode) => void;
   onToggleRandomize: () => void;
+  onRandomizeAll: () => void;
+  onRandomizeOne: (id: string) => void;
   onToggleOrientation: () => void;
   onDownloadZip: () => Promise<void>;
 }
@@ -40,6 +42,8 @@ export function WorkspaceSplit({
   onRemove,
   onModeChange,
   onToggleRandomize,
+  onRandomizeAll,
+  onRandomizeOne,
   onToggleOrientation,
   onDownloadZip,
 }: WorkspaceSplitProps) {
@@ -59,6 +63,7 @@ export function WorkspaceSplit({
           onClearQueue={onClearQueue}
           onRescan={onRescan}
           onDownloadSingle={onDownloadSingle}
+          onRandomizeOne={onRandomizeOne}
           onRemove={onRemove}
         />
 
@@ -67,8 +72,9 @@ export function WorkspaceSplit({
           onModeChange={onModeChange}
           randomizeFilenames={randomizeFilenames}
           onToggleRandomize={onToggleRandomize}
+          onRandomizeAll={onRandomizeAll}
           autoFixOrientation={autoFixOrientation}
-          onToggleOrientation={onToggleOrientation}
+          onToggleOrientation={handleToggleOrientationAlias(onToggleOrientation)}
           items={items}
           activeItem={activeItem}
           onSelectItem={onSelect}
@@ -79,4 +85,8 @@ export function WorkspaceSplit({
       </div>
     </section>
   );
+}
+
+function handleToggleOrientationAlias(fn: () => void): () => void {
+  return fn;
 }

@@ -12,6 +12,7 @@ import {
   isSupportedImageFile,
   MAX_QUEUE_FILES,
   processNewFile,
+  randomizeQueuedItemName,
   rescanQueuedItem,
   rescrubQueuedItem,
 } from './engine/fileProcessor';
@@ -292,6 +293,22 @@ export function App() {
     downloadSingleFile(item, randomizeFilenames);
   };
 
+  const handleToggleRandomize = () => {
+    setRandomizeFilenames((prev) => !prev);
+  };
+
+  const handleRandomizeAll = () => {
+    setRandomizeFilenames(true);
+    setItems((prev) => prev.map((item) => randomizeQueuedItemName(item)));
+  };
+
+  const handleRandomizeOne = (id: string) => {
+    setRandomizeFilenames(true);
+    setItems((prev) =>
+      prev.map((item) => (item.id === id ? randomizeQueuedItemName(item) : item)),
+    );
+  };
+
   const handleDownloadZip = async () => {
     if (items.length === 0 || isDownloadingZip) return;
     setIsDownloadingZip(true);
@@ -329,7 +346,9 @@ export function App() {
           onDownloadSingle={handleDownloadSingle}
           onRemove={handleRemoveItem}
           onModeChange={handleModeChange}
-          onToggleRandomize={() => setRandomizeFilenames((prev) => !prev)}
+          onToggleRandomize={handleToggleRandomize}
+          onRandomizeAll={handleRandomizeAll}
+          onRandomizeOne={handleRandomizeOne}
           onToggleOrientation={handleToggleOrientation}
           onDownloadZip={handleDownloadZip}
         />

@@ -51,6 +51,17 @@ export function buildRandomizedName(ext: string): string {
   return `clean_${generateRandomHex(6)}.${ext}`;
 }
 
+export function randomizeQueuedItemName(item: QueuedFile): QueuedFile {
+  let nextName = buildRandomizedName(item.outputExt);
+  if (nextName === item.randomizedName) {
+    nextName = buildRandomizedName(item.outputExt);
+  }
+  return {
+    ...item,
+    randomizedName: nextName,
+  };
+}
+
 export function getOutputFilename(item: QueuedFile, randomize: boolean): string {
   if (randomize) {
     return item.randomizedName;

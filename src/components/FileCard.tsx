@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Shuffle,
   Trash2,
 } from 'lucide-react';
 import { formatBytes, getOutputFilename } from '../engine/fileProcessor';
@@ -22,6 +23,7 @@ interface FileCardProps {
   onToggleExpand: (id: string) => void;
   onRescan: (id: string) => Promise<void>;
   onDownload: (item: QueuedFile) => void;
+  onRandomizeOne: (id: string) => void;
   onRemove: (id: string) => void;
 }
 
@@ -33,6 +35,7 @@ export function FileCard({
   onToggleExpand,
   onRescan,
   onDownload,
+  onRandomizeOne,
   onRemove,
 }: FileCardProps) {
   const [rescanning, setRescanning] = useState(false);
@@ -50,6 +53,9 @@ export function FileCard({
   const inputExt = item.originalReport.format === 'jpeg' ? 'jpg' : item.originalReport.format;
   const formatConverted = item.outputExt !== inputExt;
   const showOutputPreview = randomizeFilenames || formatConverted;
+
+  const originalRiskLabel =
+    origRisk === 'clean' ? 'No Privacy Risks (0 Tags)' : item.originalReport.riskLabel;
 
   const handleRescan = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -125,8 +131,24 @@ export function FileCard({
             </div>
 
             {showOutputPreview && (
-              <div className="font-mono text-[11px] text-slate-400">
-                Output: <span className="text-emerald-300">{outputFilename}</span>
+              <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-400">
+                <span>
+                  Output: <span className="text-emerald-300">{outputFilename}</span>
+                </span>
+                {randomizeFilenames && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRandomizeOne(item.id);
+                    }}
+                    title="Generate a new random filename"
+                    aria-label={`Re-randomize filename for ${item.originalName}`}
+                    className="inline-flex cursor-pointer items-center rounded border border-slate-700/80 bg-slate-900/80 p-0.5 text-slate-300 transition hover:border-emerald-500/40 hover:text-emerald-300"
+                  >
+                    <Shuffle className="h-3 w-3" />
+                  </button>
+                )}
               </div>
             )}
 
@@ -141,7 +163,7 @@ export function FileCard({
                 ) : (
                   <CheckCircle2 className="h-3 w-3" />
                 )}
-                <span>{item.originalReport.riskLabel}</span>
+                <span>{originalRiskLabel}</span>
               </span>
 
               {item.status === 'error' ? (

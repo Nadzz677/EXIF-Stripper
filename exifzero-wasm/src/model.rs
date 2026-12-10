@@ -29,6 +29,20 @@ pub struct GpsData {
     pub formatted: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TechnicalInfo {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub color_type: Option<String>,
+    pub encoding: Option<String>,
+    pub dpi: Option<String>,
+    pub color_space: Option<String>,
+    pub has_alpha: Option<bool>,
+    pub is_animated: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataReport {
@@ -49,6 +63,7 @@ pub struct MetadataReport {
     pub ai_tags: Vec<String>,
     pub orientation: u16,
     pub has_icc_profile: bool,
+    pub technical: TechnicalInfo,
     pub segments_found: Vec<String>,
     pub tags: Vec<ExtractedTag>,
     #[serde(skip)]
@@ -75,6 +90,7 @@ impl MetadataReport {
             ai_tags: Vec::new(),
             orientation: 1,
             has_icc_profile: false,
+            technical: TechnicalInfo::default(),
             segments_found: Vec::new(),
             tags: Vec::new(),
             raw_tag_count: 0,
@@ -174,6 +190,9 @@ impl MetadataReport {
     }
 
     pub fn finalize(&mut self) {
+        if self.has_icc_profile && self.technical.color_space.is_none() {
+            self.technical.color_space = Some("Embedded ICC".to_string());
+        }
         self.total_tags = self.raw_tag_count.max(self.tags.len());
         let has_device = self.camera_make.is_some()
             || self.camera_model.is_some()

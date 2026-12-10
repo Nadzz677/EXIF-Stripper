@@ -80,6 +80,17 @@ function normalizeReport(raw: MetadataReport): MetadataReport {
     serialNumber: cleanOptionalUiString(raw.serialNumber),
     dateTime: cleanOptionalUiString(raw.dateTime),
     software: cleanOptionalUiString(raw.software),
+    technical: {
+      width: raw.technical?.width ?? null,
+      height: raw.technical?.height ?? null,
+      bitDepth: raw.technical?.bitDepth ?? null,
+      colorType: cleanOptionalUiString(raw.technical?.colorType, 48),
+      encoding: cleanOptionalUiString(raw.technical?.encoding, 48),
+      dpi: cleanOptionalUiString(raw.technical?.dpi, 48),
+      colorSpace: cleanOptionalUiString(raw.technical?.colorSpace, 48),
+      hasAlpha: raw.technical?.hasAlpha ?? null,
+      isAnimated: raw.technical?.isAnimated ?? null,
+    },
     aiTags: (raw.aiTags ?? []).map((t) => cleanUiString(t, 80)).filter(Boolean),
     segmentsFound: (raw.segmentsFound ?? []).map((s) => cleanUiString(s, 80)).filter(Boolean),
     tags: (raw.tags ?? []).slice(0, 256).map((t) => ({

@@ -73,6 +73,16 @@ pub fn inspect_jpeg(data: &[u8], report: &mut MetadataReport) {
         match marker {
             0xE0 => {
                 if payload.starts_with(b"JFIF\0") && payload.len() >= 14 {
+                    let units = payload[7];
+                    let xd = u16::from_be_bytes([payload[8], payload[9]]);
+                    let yd = u16::from_be_bytes([payload[10], payload[11]]);
+                    if units == 1 && xd > 0 && yd > 0 {
+                        report.technical.dpi = Some(format!("{xd} × {yd} DPI"));
+                    } else if units == 2 && xd > 0 && yd > 0 {
+                        let dx = ((xd as f64) * 2.54).round() as u32;
+                        let dy = ((yd as f64) * 2.54).round() as u32;
+                        report.technical.dpi = Some(format!("{dx} × {dy} DPI"));
+                    }
                     if payload.len() > 14 || payload[12] != 0 || payload[13] != 0 {
                         let extra = payload.len().saturating_sub(14);
                         report.add_segment("APP0 (JFIF Thumbnail)", extra.max(2));
@@ -202,6 +212,30 @@ pub fn inspect_jpeg(data: &[u8], report: &mut MetadataReport) {
             0xFE => {
                 report.add_segment("COM (Comment)", total_seg_bytes);
                 parse_jpeg_comment(payload, report);
+            }
+            0xC0..=0xC3 => {
+                if payload.len() >= 6 && report.technical.width.is_none() {
+                    let precision = payload[0];
+                    let h = u16::from_be_bytes([payload[1], payload[2]]) as u32;
+                    let w = u16::from_be_bytes([payload[3], payload[4]]) as u32;
+                    let comps = payload[5];
+                    report.technical.width = Some(w);
+                    report.technical.height = Some(h);
+                    report.technical.bit_depth = Some(precision);
+                    report.technical.has_alpha = Some(false);
+                    report.technical.color_type = Some(match comps {
+                        1 => "Grayscale".to_string(),
+                        3 => "YCbCr".to_string(),
+                        4 => "CMYK".to_string(),
+                        _ => format!("{comps} channels"),
+                    });
+                    report.technical.encoding = Some(match marker {
+                        0xC0 => "Baseline DCT".to_string(),
+                        0xC1 => "Extended Sequential".to_string(),
+                        0xC2 => "Progressive DCT".to_string(),
+                        _ => "Lossless JPEG".to_string(),
+                    });
+                }
             }
             0xDA => {
                 pos = skip_entropy_scan(data, seg_end);
