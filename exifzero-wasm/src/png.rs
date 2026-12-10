@@ -218,6 +218,10 @@ pub fn inspect_png(data: &[u8], report: &mut MetadataReport) {
 }
 
 pub fn strip_png(data: &[u8]) -> Result<Vec<u8>, String> {
+    strip_png_with_options(data, false)
+}
+
+pub fn strip_png_with_options(data: &[u8], strip_icc: bool) -> Result<Vec<u8>, String> {
     if data.len() < 8 || &data[0..8] != PNG_SIGNATURE {
         return Err("Invalid PNG signature".to_string());
     }
@@ -256,22 +260,24 @@ pub fn strip_png(data: &[u8]) -> Result<Vec<u8>, String> {
             out.extend_from_slice(&CANONICAL_IEND);
             break;
         } else if chunk_type == b"iCCP" {
-            match check_png_iccp(payload) {
-                PngIccpCheck::ValidClean => {
-                    out.extend_from_slice(full_chunk);
-                }
-                PngIccpCheck::ValidNeedsRename { compressed, .. } => {
-                    let mut new_payload = Vec::with_capacity(5 + compressed.len());
-                    new_payload.extend_from_slice(b"ICC\0\0");
-                    new_payload.extend_from_slice(&compressed);
-                    let crc = crc32_png(b"iCCP", &new_payload);
-                    out.extend_from_slice(&(new_payload.len() as u32).to_be_bytes());
-                    out.extend_from_slice(b"iCCP");
-                    out.extend_from_slice(&new_payload);
-                    out.extend_from_slice(&crc.to_be_bytes());
-                }
-                PngIccpCheck::Invalid(_) => {
-                    // Strip invalid/spoofed iCCP chunk
+            if !strip_icc {
+                match check_png_iccp(payload) {
+                    PngIccpCheck::ValidClean => {
+                        out.extend_from_slice(full_chunk);
+                    }
+                    PngIccpCheck::ValidNeedsRename { compressed, .. } => {
+                        let mut new_payload = Vec::with_capacity(5 + compressed.len());
+                        new_payload.extend_from_slice(b"ICC\0\0");
+                        new_payload.extend_from_slice(&compressed);
+                        let crc = crc32_png(b"iCCP", &new_payload);
+                        out.extend_from_slice(&(new_payload.len() as u32).to_be_bytes());
+                        out.extend_from_slice(b"iCCP");
+                        out.extend_from_slice(&new_payload);
+                        out.extend_from_slice(&crc.to_be_bytes());
+                    }
+                    PngIccpCheck::Invalid(_) => {
+                        // Strip invalid/spoofed iCCP chunk
+                    }
                 }
             }
         } else if is_safe_preserved_png_chunk(chunk_type, payload) {

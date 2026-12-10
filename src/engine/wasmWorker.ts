@@ -1,12 +1,13 @@
 import init, {
   inspect_image,
-  strip_lossless,
+  strip_lossless_with_options,
 } from '../../exifzero-wasm/pkg/exifzero_wasm.js';
 
 interface WorkerRequest {
   id: number;
   type: 'inspect' | 'strip';
   buffer: ArrayBuffer;
+  stripIcc?: boolean;
 }
 
 let initPromise: Promise<void> | null = null;
@@ -29,7 +30,7 @@ const workerScope = self as unknown as {
 };
 
 workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
-  const { id, type, buffer } = event.data;
+  const { id, type, buffer, stripIcc } = event.data;
   try {
     await ensureInit();
     const input = new Uint8Array(buffer);
@@ -38,7 +39,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const report = inspect_image(input);
       workerScope.postMessage({ id, ok: true, report });
     } else {
-      const stripped = strip_lossless(input);
+      const stripped = strip_lossless_with_options(input, Boolean(stripIcc));
       const outBytes = stripped instanceof Uint8Array ? stripped : new Uint8Array(stripped);
       const outBuffer = outBytes.slice().buffer;
       workerScope.postMessage({ id, ok: true, buffer: outBuffer }, [outBuffer]);

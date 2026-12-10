@@ -182,7 +182,7 @@ export async function deepCleanImage(
 
     const resolved = resolveActualOutputFormat(canvasBlob.type, { mimeType, ext });
     const rawBytes = new Uint8Array(await canvasBlob.arrayBuffer());
-    const verifiedBytes = await stripLosslessBytes(rawBytes);
+    const verifiedBytes = await stripLosslessBytes(rawBytes, true);
     const finalBlob = new Blob([verifiedBytes.slice()], { type: resolved.mimeType });
 
     return {

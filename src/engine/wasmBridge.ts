@@ -1,6 +1,6 @@
 import init, {
   inspect_image,
-  strip_lossless,
+  strip_lossless_with_options,
 } from '../../exifzero-wasm/pkg/exifzero_wasm.js';
 import type { MetadataReport } from '../types/exif';
 
@@ -173,6 +173,7 @@ async function ensureMainThreadWasmInit(): Promise<void> {
 function runWorkerRequest(
   type: 'inspect' | 'strip',
   bytes: Uint8Array,
+  stripIcc = false,
 ): Promise<WorkerResponse> {
   const worker = getWorker();
   if (!worker) {
@@ -189,7 +190,7 @@ function runWorkerRequest(
 
     pendingTasks.set(id, { resolve, reject, timer });
     const copyBuffer = bytes.slice().buffer;
-    worker.postMessage({ id, type, buffer: copyBuffer }, [copyBuffer]);
+    worker.postMessage({ id, type, buffer: copyBuffer, stripIcc }, [copyBuffer]);
   });
 }
 
@@ -217,9 +218,12 @@ export async function inspectImageBytes(bytes: Uint8Array): Promise<MetadataRepo
   }
 }
 
-export async function stripLosslessBytes(bytes: Uint8Array): Promise<Uint8Array> {
+export async function stripLosslessBytes(
+  bytes: Uint8Array,
+  stripIcc = false,
+): Promise<Uint8Array> {
   try {
-    const response = await runWorkerRequest('strip', bytes);
+    const response = await runWorkerRequest('strip', bytes, stripIcc);
     if (response.buffer) {
       return new Uint8Array(response.buffer);
     }
@@ -234,7 +238,7 @@ export async function stripLosslessBytes(bytes: Uint8Array): Promise<Uint8Array>
 
   await ensureMainThreadWasmInit();
   try {
-    const result = strip_lossless(bytes);
+    const result = strip_lossless_with_options(bytes, stripIcc);
     return result instanceof Uint8Array ? result : new Uint8Array(result);
   } catch (err) {
     throw new WasmExecutionError(err instanceof Error ? err.message : String(err));

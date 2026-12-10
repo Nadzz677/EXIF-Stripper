@@ -4,12 +4,16 @@ import { ImagePlus, Loader2, ShieldAlert, UploadCloud, WifiOff } from 'lucide-re
 interface HeroDropzoneProps {
   onFilesSelected: (files: File[]) => void;
   isProcessing: boolean;
+  batchProgress: { done: number; total: number } | null;
+  onCancelBatch: () => void;
   unsupportedNotice: string | null;
 }
 
 export function HeroDropzone({
   onFilesSelected,
   isProcessing,
+  batchProgress,
+  onCancelBatch,
   unsupportedNotice,
 }: HeroDropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -78,7 +82,7 @@ export function HeroDropzone({
           ref={inputRef}
           type="file"
           multiple
-          accept=".jpg,.jpeg,.png,.webp,.heic,.heif,image/jpeg,image/png,image/webp,image/heic,image/heif"
+          accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.avif,image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
           className="hidden"
           onChange={(e) => {
             handleFiles(e.target.files);
@@ -111,7 +115,8 @@ export function HeroDropzone({
             <span className="font-mono text-xs text-slate-300">JPG</span>,{' '}
             <span className="font-mono text-xs text-slate-300">PNG</span>,{' '}
             <span className="font-mono text-xs text-slate-300">WEBP</span>,{' '}
-            <span className="font-mono text-xs text-slate-300">HEIC</span>
+            <span className="font-mono text-xs text-slate-300">HEIC</span>,{' '}
+            <span className="font-mono text-xs text-slate-300">AVIF</span>
           </p>
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -128,8 +133,27 @@ export function HeroDropzone({
               ) : (
                 <ImagePlus className="h-4 w-4" />
               )}
-              <span>{isProcessing ? 'Processing Batch...' : 'Select Photos'}</span>
+              <span>
+                {isProcessing && batchProgress
+                  ? `Processing ${batchProgress.done}/${batchProgress.total}...`
+                  : isProcessing
+                    ? 'Processing Batch...'
+                    : 'Select Photos'}
+              </span>
             </button>
+
+            {isProcessing && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancelBatch();
+                }}
+                className="inline-flex cursor-pointer items-center rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-red-500/40 hover:text-red-300"
+              >
+                Cancel
+              </button>
+            )}
           </div>
         </div>
 

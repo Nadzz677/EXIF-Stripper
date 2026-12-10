@@ -80,6 +80,8 @@ function getMimeForFormat(format: MetadataReport['format']): { mime: string; ext
       return { mime: 'image/webp', ext: 'webp' };
     case 'heic':
       return { mime: 'image/jpeg', ext: 'jpg' };
+    case 'avif':
+      return { mime: 'image/jpeg', ext: 'jpg' };
     default:
       throw new Error('Unsupported or unrecognized image format');
   }
@@ -94,12 +96,14 @@ export function isSupportedImageFile(file: File): boolean {
     type === 'image/webp' ||
     type === 'image/heic' ||
     type === 'image/heif' ||
+    type === 'image/avif' ||
     name.endsWith('.jpg') ||
     name.endsWith('.jpeg') ||
     name.endsWith('.png') ||
     name.endsWith('.webp') ||
     name.endsWith('.heic') ||
-    name.endsWith('.heif')
+    name.endsWith('.heif') ||
+    name.endsWith('.avif')
   );
 }
 
@@ -126,12 +130,14 @@ async function scrubFromSource(
   cachedDecodedBlob: Blob | null,
   mode: ScrubMode,
   autoFixOrientation: boolean,
+  stripIcc: boolean,
 ): Promise<{
   scrubbedBlob: Blob;
   scrubbedReport: MetadataReport;
   decodedSourceBlob: Blob | null;
   outputExt: string;
   autoOriented: boolean;
+  reencodedForOrientation: boolean;
 }> {
   let workingBlob: Blob = originalFile;
   let workingBytes: Uint8Array = originalBytes;
@@ -140,9 +146,11 @@ async function scrubFromSource(
   let decodedSourceBlob: Blob | null = cachedDecodedBlob;
   let heicAutoOriented = false;
 
+  const isAvifInput = workingFormat === 'avif' || isAvifHeader(originalBytes);
   const isHeicInput =
-    workingFormat === 'heic' ||
-    (workingFormat === 'unknown' && isIsoBmffFtyp(originalBytes) && !isAvifHeader(originalBytes));
+    !isAvifInput &&
+    (workingFormat === 'heic' ||
+      (workingFormat === 'unknown' && isIsoBmffFtyp(originalBytes)));
 
   if (isHeicInput) {
     const converted = cachedDecodedBlob ?? (await convertHeicToJpeg(originalFile));
@@ -153,6 +161,25 @@ async function scrubFromSource(
     // heic2any & native HEIC decode already apply irot/orientation transforms into upright pixels
     heicAutoOriented = originalReport.orientation >= 2 && originalReport.orientation <= 8;
     workingOrientation = 1;
+  }
+
+  if (isAvifInput) {
+    const targetFormat = originalReport.technical.hasAlpha ? 'png' : 'jpeg';
+    const cleaned = await deepCleanImage(
+      workingBlob,
+      targetFormat,
+      workingOrientation,
+      autoFixOrientation,
+    );
+    const scrubbedReport = await inspectImageBytes(cleaned.bytes);
+    return {
+      scrubbedBlob: cleaned.blob,
+      scrubbedReport,
+      decodedSourceBlob,
+      outputExt: cleaned.ext,
+      autoOriented: cleaned.autoOriented,
+      reencodedForOrientation: false,
+    };
   }
 
   const needsOrientationBake =
@@ -175,10 +202,11 @@ async function scrubFromSource(
       decodedSourceBlob,
       outputExt: cleaned.ext,
       autoOriented: heicAutoOriented || cleaned.autoOriented,
+      reencodedForOrientation: mode === 'lossless' && needsOrientationBake,
     };
   }
 
-  const scrubbedBytes = await stripLosslessBytes(workingBytes);
+  const scrubbedBytes = await stripLosslessBytes(workingBytes, stripIcc);
   const { mime, ext } = getMimeForFormat(workingFormat);
   const scrubbedBlob = new Blob([scrubbedBytes.slice()], { type: mime });
   const scrubbedReport = await inspectImageBytes(scrubbedBytes);
@@ -189,6 +217,7 @@ async function scrubFromSource(
     decodedSourceBlob,
     outputExt: ext,
     autoOriented: heicAutoOriented,
+    reencodedForOrientation: false,
   };
 }
 
@@ -196,6 +225,7 @@ export async function processNewFile(
   file: File,
   mode: ScrubMode,
   autoFixOrientation: boolean,
+  stripIcc = false,
 ): Promise<QueuedFile> {
   const displayName = sanitizeDisplayFilename(file.name);
   if (file.size === 0) {
@@ -207,10 +237,6 @@ export async function processNewFile(
 
   const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${generateRandomHex(8)}`;
   const originalBytes = new Uint8Array(await file.arrayBuffer());
-
-  if (isAvifHeader(originalBytes)) {
-    throw new Error(`AVIF is not supported for "${displayName}". Supported: JPG, PNG, WEBP, HEIC.`);
-  }
 
   const originalReport = await inspectImageBytes(originalBytes);
   const allowIsoHeic =
@@ -231,6 +257,7 @@ export async function processNewFile(
     null,
     mode,
     autoFixOrientation,
+    stripIcc,
   );
   const thumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
   const scrubbedSize = result.scrubbedBlob.size;
@@ -253,6 +280,7 @@ export async function processNewFile(
     sizeDelta,
     appliedMode: mode,
     autoOriented: result.autoOriented,
+    reencodedForOrientation: result.reencodedForOrientation,
     outputExt: result.outputExt,
     expanded: false,
     rescanCount: 0,
@@ -265,6 +293,7 @@ export async function rescrubQueuedItem(
   item: QueuedFile,
   mode: ScrubMode,
   autoFixOrientation: boolean,
+  stripIcc = false,
 ): Promise<QueuedFile> {
   const originalBytes = new Uint8Array(await item.originalFile.arrayBuffer());
   const result = await scrubFromSource(
@@ -274,6 +303,7 @@ export async function rescrubQueuedItem(
     item.decodedSourceBlob,
     mode,
     autoFixOrientation,
+    stripIcc,
   );
   const newThumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
   const scrubbedSize = result.scrubbedBlob.size;
@@ -295,6 +325,7 @@ export async function rescrubQueuedItem(
     sizeDelta,
     appliedMode: mode,
     autoOriented: result.autoOriented,
+    reencodedForOrientation: result.reencodedForOrientation,
     outputExt: result.outputExt,
     error: null,
   };

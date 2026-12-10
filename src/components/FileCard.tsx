@@ -183,6 +183,15 @@ export function FileCard({
                   {scrubbedTags + scrubbedSegments} Remaining
                 </span>
               )}
+
+              {item.reencodedForOrientation && (
+                <span
+                  title="Pixels were re-rendered via Canvas to bake EXIF orientation upright"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300"
+                >
+                  Canvas Re-encoded (Orientation {item.originalReport.orientation} → 1)
+                </span>
+              )}
             </div>
           </div>
         </div>

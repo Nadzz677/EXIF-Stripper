@@ -218,11 +218,16 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
         </div>
 
         <div className="flex items-center justify-between rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[#10B981]" />
             <span className="text-xs font-semibold tracking-wider text-emerald-200 uppercase">
               SCRUBBED (AFTER)
             </span>
+            {item.reencodedForOrientation && (
+              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                Orientation Baked
+              </span>
+            )}
           </div>
           <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-300">
             {scrubbed ? `${afterRemaining} Tags` : '0 Tags'}

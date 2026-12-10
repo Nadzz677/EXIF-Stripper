@@ -9,10 +9,10 @@ pub mod xmp_iptc;
 use wasm_bindgen::prelude::*;
 
 use crate::exif_tiff::parse_exif_payload;
-use crate::jpeg::{inspect_jpeg, strip_jpeg};
+use crate::jpeg::{inspect_jpeg, strip_jpeg_with_options};
 use crate::model::MetadataReport;
-use crate::png::{inspect_png, strip_png, PNG_SIGNATURE};
-use crate::webp::{inspect_webp, strip_webp};
+use crate::png::{inspect_png, strip_png_with_options, PNG_SIGNATURE};
+use crate::webp::{inspect_webp, strip_webp_with_options};
 use crate::xmp_iptc::parse_xmp_packet;
 
 const MAX_CONTAINER_SCAN_MATCHES: usize = 16;
@@ -38,6 +38,10 @@ fn is_heif_brand(brand: &[u8]) -> bool {
     )
 }
 
+fn is_avif_brand(brand: &[u8]) -> bool {
+    matches!(brand, b"avif" | b"avis")
+}
+
 pub fn detect_format(data: &[u8]) -> &'static str {
     if data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
         "jpeg"
@@ -47,8 +51,8 @@ pub fn detect_format(data: &[u8]) -> &'static str {
         "webp"
     } else if data.len() >= 12 && &data[4..8] == b"ftyp" {
         let major = &data[8..12];
-        if matches!(major, b"avif" | b"avis") {
-            return "unknown";
+        if is_avif_brand(major) {
+            return "avif";
         }
         if is_heif_brand(major) {
             return "heic";
@@ -56,6 +60,9 @@ pub fn detect_format(data: &[u8]) -> &'static str {
         let box_len = (u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize)
             .clamp(12, data.len().min(256));
         if let Some(compat) = data.get(16..box_len) {
+            if compat.chunks_exact(4).any(is_avif_brand) {
+                return "avif";
+            }
             if compat.chunks_exact(4).any(is_heif_brand) {
                 return "heic";
             }
@@ -74,7 +81,8 @@ pub fn inspect_image_internal(data: &[u8]) -> MetadataReport {
         "jpeg" => inspect_jpeg(data, &mut report),
         "png" => inspect_png(data, &mut report),
         "webp" => inspect_webp(data, &mut report),
-        "heic" => inspect_heic(data, &mut report),
+        "heic" => inspect_isobmff(data, "HEIC", &mut report),
+        "avif" => inspect_isobmff(data, "AVIF", &mut report),
         _ => {}
     }
 
@@ -83,17 +91,73 @@ pub fn inspect_image_internal(data: &[u8]) -> MetadataReport {
 }
 
 pub fn strip_lossless_internal(data: &[u8]) -> Result<Vec<u8>, String> {
+    strip_lossless_with_options_internal(data, false)
+}
+
+pub fn strip_lossless_with_options_internal(
+    data: &[u8],
+    strip_icc: bool,
+) -> Result<Vec<u8>, String> {
     match detect_format(data) {
-        "jpeg" => strip_jpeg(data),
-        "png" => strip_png(data),
-        "webp" => strip_webp(data),
+        "jpeg" => strip_jpeg_with_options(data, strip_icc),
+        "png" => strip_png_with_options(data, strip_icc),
+        "webp" => strip_webp_with_options(data, strip_icc),
         "heic" => Err("HEIC requires client-side decoding before lossless stripping".to_string()),
+        "avif" => Err("AVIF requires client-side decoding before stripping".to_string()),
         _ => Err("Unsupported image format".to_string()),
     }
 }
 
-fn inspect_heic(data: &[u8], report: &mut MetadataReport) {
-    scan_embedded_containers(data, "HEIC", report);
+fn inspect_isobmff(data: &[u8], label_prefix: &str, report: &mut MetadataReport) {
+    extract_isobmff_ispe_dimensions(data, report);
+    scan_embedded_containers(data, label_prefix, report);
+}
+
+fn extract_isobmff_ispe_dimensions(data: &[u8], report: &mut MetadataReport) {
+    // ISO-BMFF ispe full-box: [size: u32_be == 20, b"ispe", version/flags: u32, width: u32_be, height: u32_be]
+    let mut best: Option<(u32, u32)> = None;
+    let mut offset = 4usize;
+    while offset + 16 <= data.len() {
+        let Some(rel) = find_subslice(&data[offset..], b"ispe") else {
+            break;
+        };
+        let type_pos = offset + rel;
+        if type_pos >= 4 && type_pos + 16 <= data.len() {
+            let box_size = u32::from_be_bytes([
+                data[type_pos - 4],
+                data[type_pos - 3],
+                data[type_pos - 2],
+                data[type_pos - 1],
+            ]);
+            let version = data[type_pos + 4];
+            let w = u32::from_be_bytes([
+                data[type_pos + 8],
+                data[type_pos + 9],
+                data[type_pos + 10],
+                data[type_pos + 11],
+            ]);
+            let h = u32::from_be_bytes([
+                data[type_pos + 12],
+                data[type_pos + 13],
+                data[type_pos + 14],
+                data[type_pos + 15],
+            ]);
+            if box_size == 20 && version == 0 && (1..=65_535).contains(&w) && (1..=65_535).contains(&h)
+            {
+                let area = (w as u64) * (h as u64);
+                let prev_area = best.map_or(0, |(pw, ph)| (pw as u64) * (ph as u64));
+                if area >= prev_area {
+                    best = Some((w, h));
+                }
+            }
+        }
+        offset = type_pos.saturating_add(4);
+    }
+
+    if let Some((w, h)) = best {
+        report.technical.width = Some(w);
+        report.technical.height = Some(h);
+    }
 }
 
 pub(crate) fn scan_embedded_containers(
@@ -210,6 +274,11 @@ pub fn inspect_image(data: &[u8]) -> Result<JsValue, JsValue> {
 #[wasm_bindgen]
 pub fn strip_lossless(data: &[u8]) -> Result<Vec<u8>, JsValue> {
     strip_lossless_internal(data).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen]
+pub fn strip_lossless_with_options(data: &[u8], strip_icc: bool) -> Result<Vec<u8>, JsValue> {
+    strip_lossless_with_options_internal(data, strip_icc).map_err(|e| JsValue::from_str(&e))
 }
 
 #[cfg(test)]
@@ -590,6 +659,58 @@ mod tests {
         assert!((gps.longitude - 151.2093).abs() < 0.001);
         let make = report.camera_make.unwrap();
         assert!(!make.contains('\u{202E}'));
+    }
+
+    #[test]
+    fn strip_icc_option_removes_icc_from_jpeg_png_and_webp() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        push_jpeg_segment(&mut jpeg, 0xE0, b"JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00");
+        let mut app2 = b"ICC_PROFILE\0\x01\x01".to_vec();
+        app2.extend_from_slice(&build_valid_minimal_icc());
+        push_jpeg_segment(&mut jpeg, 0xE2, &app2);
+        push_jpeg_segment(&mut jpeg, 0xC0, &[8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+        push_jpeg_segment(&mut jpeg, 0xDA, &[1, 1, 0, 0, 63, 0]);
+        jpeg.extend_from_slice(&[0x12, 0xFF, 0xD9]);
+
+        let stripped_jpeg = strip_lossless_with_options_internal(&jpeg, true).expect("jpeg strip_icc");
+        let after_jpeg = inspect_image_internal(&stripped_jpeg);
+        assert!(!after_jpeg.has_icc_profile);
+        assert_eq!(after_jpeg.total_tags, 0);
+
+        let mut png = PNG_SIGNATURE.to_vec();
+        push_png_chunk(&mut png, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+        let compressed_icc = miniz_oxide::deflate::compress_to_vec_zlib(&build_valid_minimal_icc(), 6);
+        let mut iccp = b"ICC\0\0".to_vec();
+        iccp.extend_from_slice(&compressed_icc);
+        push_png_chunk(&mut png, b"iCCP", &iccp);
+        push_png_chunk(&mut png, b"IDAT", &[0x78, 0x9C, 0x63, 0x00, 0x00, 0x00, 0x02, 0x00, 0x01]);
+        push_png_chunk(&mut png, b"IEND", &[]);
+
+        let stripped_png = strip_lossless_with_options_internal(&png, true).expect("png strip_icc");
+        let after_png = inspect_image_internal(&stripped_png);
+        assert!(!after_png.has_icc_profile);
+        assert_eq!(after_png.total_tags, 0);
+    }
+
+    #[test]
+    fn isobmff_detects_avif_and_extracts_ispe_dimensions() {
+        let mut avif = Vec::new();
+        // ftyp box (24 bytes): avif
+        avif.extend_from_slice(&24u32.to_be_bytes());
+        avif.extend_from_slice(b"ftypavif");
+        avif.extend_from_slice(&0u32.to_be_bytes());
+        avif.extend_from_slice(b"mif1miaf");
+        // ispe box (20 bytes): 1920 x 1080
+        avif.extend_from_slice(&20u32.to_be_bytes());
+        avif.extend_from_slice(b"ispe");
+        avif.extend_from_slice(&0u32.to_be_bytes());
+        avif.extend_from_slice(&1920u32.to_be_bytes());
+        avif.extend_from_slice(&1080u32.to_be_bytes());
+
+        let report = inspect_image_internal(&avif);
+        assert_eq!(report.format, "avif");
+        assert_eq!(report.technical.width, Some(1920));
+        assert_eq!(report.technical.height, Some(1080));
     }
 
     #[test]

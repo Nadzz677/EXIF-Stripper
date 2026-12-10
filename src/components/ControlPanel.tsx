@@ -10,7 +10,9 @@ interface ControlPanelProps {
   onToggleRandomize: () => void;
   onRandomizeAll: () => void;
   autoFixOrientation: boolean;
+  stripIcc: boolean;
   onToggleOrientation: () => void;
+  onToggleStripIcc: () => void;
   items: QueuedFile[];
   activeItem: QueuedFile | null;
   onSelectItem: (id: string) => void;
@@ -26,7 +28,9 @@ export function ControlPanel({
   onToggleRandomize,
   onRandomizeAll,
   autoFixOrientation,
+  stripIcc,
   onToggleOrientation,
+  onToggleStripIcc,
   items,
   activeItem,
   onSelectItem,
@@ -181,6 +185,40 @@ export function ControlPanel({
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
                 autoFixOrientation ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="h-px bg-slate-800/80" />
+
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">
+              Strip ICC Color Profile
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-400">
+              {mode === 'deep'
+                ? 'Always stripped in Deep Pixel Clean mode'
+                : 'Remove embedded ICC headers (Display P3 / monitor names) losslessly'}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            disabled={mode === 'deep'}
+            aria-checked={mode === 'deep' ? true : stripIcc}
+            aria-label="Strip ICC Color Profile"
+            onClick={onToggleStripIcc}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition disabled:cursor-not-allowed disabled:opacity-60 ${
+              mode === 'deep' || stripIcc
+                ? 'border-emerald-400/50 bg-[#10B981]'
+                : 'border-slate-700 bg-slate-800'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                mode === 'deep' || stripIcc ? 'translate-x-6' : 'translate-x-1'
               }`}
             />
           </button>

@@ -264,11 +264,15 @@ pub fn inspect_jpeg(data: &[u8], report: &mut MetadataReport) {
 }
 
 pub fn strip_jpeg(data: &[u8]) -> Result<Vec<u8>, String> {
+    strip_jpeg_with_options(data, false)
+}
+
+pub fn strip_jpeg_with_options(data: &[u8], strip_icc: bool) -> Result<Vec<u8>, String> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
         return Err("Invalid JPEG header (missing SOI marker)".to_string());
     }
 
-    let icc_valid = validate_jpeg_icc_segments(data);
+    let icc_valid = !strip_icc && validate_jpeg_icc_segments(data);
     let mut out = Vec::with_capacity(data.len());
     out.extend_from_slice(&[0xFF, 0xD8]);
 

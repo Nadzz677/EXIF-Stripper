@@ -8,6 +8,7 @@ interface WorkspaceSplitProps {
   mode: ScrubMode;
   randomizeFilenames: boolean;
   autoFixOrientation: boolean;
+  stripIcc: boolean;
   isDownloadingZip: boolean;
   isRescrubbing: boolean;
   onSelect: (id: string) => void;
@@ -22,6 +23,7 @@ interface WorkspaceSplitProps {
   onRandomizeAll: () => void;
   onRandomizeOne: (id: string) => void;
   onToggleOrientation: () => void;
+  onToggleStripIcc: () => void;
   onDownloadZip: () => Promise<void>;
 }
 
@@ -31,6 +33,7 @@ export function WorkspaceSplit({
   mode,
   randomizeFilenames,
   autoFixOrientation,
+  stripIcc,
   isDownloadingZip,
   isRescrubbing,
   onSelect,
@@ -45,6 +48,7 @@ export function WorkspaceSplit({
   onRandomizeAll,
   onRandomizeOne,
   onToggleOrientation,
+  onToggleStripIcc,
   onDownloadZip,
 }: WorkspaceSplitProps) {
   const activeItem =
@@ -74,7 +78,9 @@ export function WorkspaceSplit({
           onToggleRandomize={onToggleRandomize}
           onRandomizeAll={onRandomizeAll}
           autoFixOrientation={autoFixOrientation}
-          onToggleOrientation={handleToggleOrientationAlias(onToggleOrientation)}
+          stripIcc={stripIcc}
+          onToggleOrientation={onToggleOrientation}
+          onToggleStripIcc={onToggleStripIcc}
           items={items}
           activeItem={activeItem}
           onSelectItem={onSelect}
@@ -85,8 +91,4 @@ export function WorkspaceSplit({
       </div>
     </section>
   );
-}
-
-function handleToggleOrientationAlias(fn: () => void): () => void {
-  return fn;
 }

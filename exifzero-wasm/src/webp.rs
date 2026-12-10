@@ -237,6 +237,10 @@ fn inspect_anmf_subchunks(subdata: &[u8], report: &mut MetadataReport) {
 }
 
 pub fn strip_webp(data: &[u8]) -> Result<Vec<u8>, String> {
+    strip_webp_with_options(data, false)
+}
+
+pub fn strip_webp_with_options(data: &[u8], strip_icc: bool) -> Result<Vec<u8>, String> {
     if data.len() < 12 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
         return Err("Invalid WebP header".to_string());
     }
@@ -320,9 +324,11 @@ pub fn strip_webp(data: &[u8]) -> Result<Vec<u8>, String> {
                 }
             }
             b"ICCP" => {
-                if let Ok(declared_icc_size) = validate_raw_icc(payload) {
-                    kept_iccp = true;
-                    write_riff_chunk(&mut out, b"ICCP", &payload[..declared_icc_size]);
+                if !strip_icc {
+                    if let Ok(declared_icc_size) = validate_raw_icc(payload) {
+                        kept_iccp = true;
+                        write_riff_chunk(&mut out, b"ICCP", &payload[..declared_icc_size]);
+                    }
                 }
             }
             _ => {

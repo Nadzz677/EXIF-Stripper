@@ -31,7 +31,7 @@ export interface TechnicalInfo {
 }
 
 export interface MetadataReport {
-  format: 'jpeg' | 'png' | 'webp' | 'heic' | 'unknown';
+  format: 'jpeg' | 'png' | 'webp' | 'heic' | 'avif' | 'unknown';
   fileSize: number;
   totalTags: number;
   metadataBytes: number;
@@ -69,6 +69,7 @@ export interface QueuedFile {
   sizeDelta: number;
   appliedMode: ScrubMode;
   autoOriented: boolean;
+  reencodedForOrientation: boolean;
   outputExt: string;
   expanded: boolean;
   rescanCount: number;

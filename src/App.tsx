@@ -34,7 +34,9 @@ export function App() {
   const [mode, setMode] = useState<ScrubMode>('lossless');
   const [randomizeFilenames, setRandomizeFilenames] = useState(false);
   const [autoFixOrientation, setAutoFixOrientation] = useState(true);
+  const [stripIcc, setStripIcc] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [isRescrubbing, setIsRescrubbing] = useState(false);
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [unsupportedNotice, setUnsupportedNotice] = useState<string | null>(null);
@@ -43,12 +45,18 @@ export function App() {
   const itemsRef = useRef<QueuedFile[]>([]);
   itemsRef.current = items;
 
-  const settingsRef = useRef<{ mode: ScrubMode; autoFixOrientation: boolean }>({
+  const settingsRef = useRef<{
+    mode: ScrubMode;
+    autoFixOrientation: boolean;
+    stripIcc: boolean;
+  }>({
     mode,
     autoFixOrientation,
+    stripIcc,
   });
   const rescrubGenRef = useRef(0);
   const clearGenRef = useRef(0);
+  const cancelBatchRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -60,6 +68,7 @@ export function App() {
 
   const handleFilesSelected = useCallback(async (files: File[]) => {
     const startClearGen = clearGenRef.current;
+    const wasQueueEmpty = itemsRef.current.length === 0;
     const supportedAll = files.filter(isSupportedImageFile);
     const rejectedCount = files.length - supportedAll.length;
     const remainingSlots = Math.max(0, MAX_QUEUE_FILES - itemsRef.current.length);
@@ -69,7 +78,7 @@ export function App() {
     const notices: string[] = [];
     if (rejectedCount > 0) {
       notices.push(
-        `Skipped ${rejectedCount} unsupported file${rejectedCount === 1 ? '' : 's'} (supported: JPG, PNG, WEBP, HEIC)`,
+        `Skipped ${rejectedCount} unsupported file${rejectedCount === 1 ? '' : 's'} (supported: JPG, PNG, WEBP, HEIC, AVIF)`,
       );
     }
     if (overflowCount > 0) {
@@ -83,24 +92,44 @@ export function App() {
       return;
     }
 
+    cancelBatchRef.current = false;
     setIsProcessing(true);
+    setBatchProgress({ done: 0, total: supported.length });
     try {
       const processed: QueuedFile[] = [];
       const errors: string[] = [];
 
-      for (const file of supported) {
-        if (clearGenRef.current !== startClearGen) {
+      for (let idx = 0; idx < supported.length; idx++) {
+        if (clearGenRef.current !== startClearGen || cancelBatchRef.current) {
+          if (cancelBatchRef.current && idx < supported.length) {
+            const skipped = supported.length - idx;
+            notices.push(`Cancelled remaining ${skipped} file${skipped === 1 ? '' : 's'}`);
+          }
           break;
         }
+        const file = supported[idx];
         try {
           const snap = settingsRef.current;
-          let item = await processNewFile(file, snap.mode, snap.autoFixOrientation);
+          let item = await processNewFile(
+            file,
+            snap.mode,
+            snap.autoFixOrientation,
+            snap.stripIcc,
+          );
 
-          // If settings changed while this file was processing, re-scrub to latest settings
           const latest = settingsRef.current;
-          if (item.appliedMode !== latest.mode || snap.autoFixOrientation !== latest.autoFixOrientation) {
+          if (
+            item.appliedMode !== latest.mode ||
+            snap.autoFixOrientation !== latest.autoFixOrientation ||
+            snap.stripIcc !== latest.stripIcc
+          ) {
             const oldUrl = item.thumbnailUrl;
-            item = await rescrubQueuedItem(item, latest.mode, latest.autoFixOrientation);
+            item = await rescrubQueuedItem(
+              item,
+              latest.mode,
+              latest.autoFixOrientation,
+              latest.stripIcc,
+            );
             URL.revokeObjectURL(oldUrl);
           }
 
@@ -108,15 +137,23 @@ export function App() {
             URL.revokeObjectURL(item.thumbnailUrl);
             break;
           }
+
+          if (wasQueueEmpty && processed.length === 0) {
+            item = { ...item, expanded: true };
+          }
           processed.push(item);
         } catch (err) {
           errors.push(formatErrorMessage(err, `Failed to process ${file.name}`));
+        } finally {
+          setBatchProgress({ done: idx + 1, total: supported.length });
         }
       }
 
       if (errors.length > 0) {
         notices.push(
-          errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more error${errors.length === 2 ? '' : 's'})`,
+          errors.length === 1
+            ? errors[0]
+            : `${errors[0]} (+${errors.length - 1} more error${errors.length === 2 ? '' : 's'})`,
         );
       }
       setUnsupportedNotice(notices.length > 0 ? notices.join(' • ') : null);
@@ -127,11 +164,17 @@ export function App() {
       }
     } finally {
       setIsProcessing(false);
+      setBatchProgress(null);
+      cancelBatchRef.current = false;
     }
   }, []);
 
+  const handleCancelBatch = () => {
+    cancelBatchRef.current = true;
+  };
+
   const applySettingsRescrub = useCallback(
-    async (nextMode: ScrubMode, nextOrientation: boolean) => {
+    async (nextMode: ScrubMode, nextOrientation: boolean, nextStripIcc: boolean) => {
       const current = itemsRef.current;
       if (current.length === 0) return;
 
@@ -147,7 +190,9 @@ export function App() {
           if (gen !== rescrubGenRef.current) break;
           const batch = current.slice(i, i + CONCURRENCY);
           const settled = await Promise.allSettled(
-            batch.map((item) => rescrubQueuedItem(item, nextMode, nextOrientation)),
+            batch.map((item) =>
+              rescrubQueuedItem(item, nextMode, nextOrientation, nextStripIcc),
+            ),
           );
           for (let j = 0; j < settled.length; j++) {
             const outcome = settled[j];
@@ -190,7 +235,8 @@ export function App() {
           const prevIds = new Set(prev.map((p) => p.id));
           for (const [id, nextItem] of results) {
             if (!prevIds.has(id)) {
-              const wasExisting = current.find((c) => c.id === id)?.thumbnailUrl === nextItem.thumbnailUrl;
+              const wasExisting =
+                current.find((c) => c.id === id)?.thumbnailUrl === nextItem.thumbnailUrl;
               if (!wasExisting) {
                 URL.revokeObjectURL(nextItem.thumbnailUrl);
               }
@@ -221,15 +267,22 @@ export function App() {
   const handleModeChange = (nextMode: ScrubMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
-    settingsRef.current = { mode: nextMode, autoFixOrientation };
-    void applySettingsRescrub(nextMode, autoFixOrientation);
+    settingsRef.current = { mode: nextMode, autoFixOrientation, stripIcc };
+    void applySettingsRescrub(nextMode, autoFixOrientation, stripIcc);
   };
 
   const handleToggleOrientation = () => {
     const next = !autoFixOrientation;
     setAutoFixOrientation(next);
-    settingsRef.current = { mode, autoFixOrientation: next };
-    void applySettingsRescrub(mode, next);
+    settingsRef.current = { mode, autoFixOrientation: next, stripIcc };
+    void applySettingsRescrub(mode, next, stripIcc);
+  };
+
+  const handleToggleStripIcc = () => {
+    const next = !stripIcc;
+    setStripIcc(next);
+    settingsRef.current = { mode, autoFixOrientation, stripIcc: next };
+    void applySettingsRescrub(mode, autoFixOrientation, next);
   };
 
   const handleToggleExpand = (id: string) => {
@@ -261,6 +314,7 @@ export function App() {
   const handleClearQueue = () => {
     clearGenRef.current += 1;
     rescrubGenRef.current += 1;
+    cancelBatchRef.current = true;
     setIsRescrubbing(false);
     for (const item of itemsRef.current) {
       URL.revokeObjectURL(item.thumbnailUrl);
@@ -327,6 +381,8 @@ export function App() {
         <HeroDropzone
           onFilesSelected={handleFilesSelected}
           isProcessing={isProcessing}
+          batchProgress={batchProgress}
+          onCancelBatch={handleCancelBatch}
           unsupportedNotice={unsupportedNotice}
         />
 
@@ -336,6 +392,7 @@ export function App() {
           mode={mode}
           randomizeFilenames={randomizeFilenames}
           autoFixOrientation={autoFixOrientation}
+          stripIcc={stripIcc}
           isDownloadingZip={isDownloadingZip}
           isRescrubbing={isRescrubbing}
           onSelect={setActiveId}
@@ -350,6 +407,7 @@ export function App() {
           onRandomizeAll={handleRandomizeAll}
           onRandomizeOne={handleRandomizeOne}
           onToggleOrientation={handleToggleOrientation}
+          onToggleStripIcc={handleToggleStripIcc}
           onDownloadZip={handleDownloadZip}
         />
 
