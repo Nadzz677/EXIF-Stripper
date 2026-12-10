@@ -9,6 +9,63 @@ interface HeroDropzoneProps {
   unsupportedNotice: string | null;
 }
 
+const MAX_DIRECTORY_SCAN_FILES = 200;
+
+async function readEntryFiles(
+  entry: FileSystemEntry,
+  collected: File[],
+): Promise<void> {
+  if (collected.length >= MAX_DIRECTORY_SCAN_FILES) return;
+
+  if (entry.isFile) {
+    const file = await new Promise<File | null>((resolve) => {
+      (entry as FileSystemFileEntry).file(
+        (f) => resolve(f),
+        () => resolve(null),
+      );
+    });
+    if (file) collected.push(file);
+    return;
+  }
+
+  if (entry.isDirectory) {
+    const reader = (entry as FileSystemDirectoryEntry).createReader();
+    while (collected.length < MAX_DIRECTORY_SCAN_FILES) {
+      const batch = await new Promise<FileSystemEntry[]>((resolve) => {
+        reader.readEntries(
+          (entries) => resolve(entries),
+          () => resolve([]),
+        );
+      });
+      if (batch.length === 0) break;
+      for (const child of batch) {
+        if (collected.length >= MAX_DIRECTORY_SCAN_FILES) break;
+        await readEntryFiles(child, collected);
+      }
+    }
+  }
+}
+
+async function extractDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  const items = dataTransfer.items;
+  if (items && items.length > 0 && typeof items[0].webkitGetAsEntry === 'function') {
+    const entries: FileSystemEntry[] = [];
+    for (const item of Array.from(items)) {
+      const entry = item.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+    if (entries.some((e) => e.isDirectory)) {
+      const collected: File[] = [];
+      for (const entry of entries) {
+        if (collected.length >= MAX_DIRECTORY_SCAN_FILES) break;
+        await readEntryFiles(entry, collected);
+      }
+      return collected;
+    }
+  }
+  return Array.from(dataTransfer.files);
+}
+
 export function HeroDropzone({
   onFilesSelected,
   isProcessing,
@@ -45,7 +102,7 @@ export function HeroDropzone({
       <div
         role="button"
         tabIndex={0}
-        aria-label="Drop photos here or select files"
+        aria-label="Drop photos or folders here, paste with Ctrl+V, or select files"
         onClick={() => inputRef.current?.click()}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -70,7 +127,9 @@ export function HeroDropzone({
           e.preventDefault();
           e.stopPropagation();
           setIsDragging(false);
-          handleFiles(e.dataTransfer.files);
+          void extractDroppedFiles(e.dataTransfer).then((files) => {
+            if (files.length > 0) onFilesSelected(files);
+          });
         }}
         className={`glass-panel group relative mx-auto mt-8 max-w-5xl cursor-pointer overflow-hidden rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-200 sm:p-10 ${
           isDragging
@@ -108,7 +167,7 @@ export function HeroDropzone({
           <p className="text-lg font-semibold text-slate-100">
             {isDragging
               ? 'Release to scrub metadata locally'
-              : 'Drag & drop photos here to inspect & scrub'}
+              : 'Drag & drop photos or folders here, or press Ctrl+V to paste'}
           </p>
           <p className="mt-1.5 text-sm text-slate-400">
             Supports single or batch uploads:{' '}

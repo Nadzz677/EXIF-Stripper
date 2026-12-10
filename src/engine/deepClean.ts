@@ -1,3 +1,4 @@
+import type { OutputFormatOption } from '../types/exif';
 import { stripLosslessBytes } from './wasmBridge';
 
 export const MAX_CANVAS_EDGE = 16_384;
@@ -74,14 +75,21 @@ async function decodeRawBitmap(
   }
 }
 
-function getTargetOutputFormat(format: string): { mimeType: string; ext: string; quality?: number } {
-  switch (format) {
+function getTargetOutputFormat(
+  sourceFormat: string,
+  outputFormat: OutputFormatOption,
+  qualityPercent: number,
+): { mimeType: string; ext: string; quality?: number } {
+  const effective = outputFormat === 'auto' ? sourceFormat : outputFormat;
+  const clampedQuality = Math.min(100, Math.max(50, qualityPercent)) / 100;
+
+  switch (effective) {
     case 'png':
       return { mimeType: 'image/png', ext: 'png' };
     case 'webp':
-      return { mimeType: 'image/webp', ext: 'webp', quality: 0.94 };
+      return { mimeType: 'image/webp', ext: 'webp', quality: clampedQuality };
     default:
-      return { mimeType: 'image/jpeg', ext: 'jpg', quality: 0.95 };
+      return { mimeType: 'image/jpeg', ext: 'jpg', quality: clampedQuality };
   }
 }
 
@@ -139,6 +147,8 @@ export async function deepCleanImage(
   format: string,
   orientation: number,
   autoFixOrientation: boolean,
+  outputFormat: OutputFormatOption = 'auto',
+  qualityPercent = 95,
 ): Promise<DeepCleanResult> {
   const { source, width, height, rawOrientationApplied } = await decodeRawBitmap(blob);
 
@@ -165,7 +175,7 @@ export async function deepCleanImage(
     ctx.drawImage(source, 0, 0);
     ctx.restore();
 
-    const { mimeType, ext, quality } = getTargetOutputFormat(format);
+    const { mimeType, ext, quality } = getTargetOutputFormat(format, outputFormat, qualityPercent);
     const canvasBlob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (result) => {

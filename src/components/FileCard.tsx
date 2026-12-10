@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   RefreshCw,
   ShieldAlert,
@@ -11,7 +13,11 @@ import {
   Shuffle,
   Trash2,
 } from 'lucide-react';
-import { formatBytes, getOutputFilename } from '../engine/fileProcessor';
+import {
+  copyCleanImageToClipboard,
+  formatBytes,
+  getOutputFilename,
+} from '../engine/fileProcessor';
 import type { QueuedFile } from '../types/exif';
 import { DiffDrawer } from './DiffDrawer';
 
@@ -39,6 +45,7 @@ export function FileCard({
   onRemove,
 }: FileCardProps) {
   const [rescanning, setRescanning] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
 
   const origRisk = item.originalReport.riskLevel;
   const scrubbedTags = item.scrubbedReport?.totalTags ?? 0;
@@ -65,6 +72,19 @@ export function FileCard({
       await onRescan(item.id);
     } finally {
       setTimeout(() => setRescanning(false), 320);
+    }
+  };
+
+  const handleCopyImage = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (item.status !== 'clean' || !item.scrubbedBlob) return;
+    try {
+      await copyCleanImageToClipboard(item);
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 1500);
+    } catch {
+      setCopyState('error');
+      setTimeout(() => setCopyState('idle'), 1800);
     }
   };
 
@@ -224,6 +244,21 @@ export function FileCard({
             ) : (
               <ChevronDown className="h-3.5 w-3.5" />
             )}
+          </button>
+
+          <button
+            type="button"
+            disabled={item.status !== 'clean' || !item.scrubbedBlob}
+            onClick={handleCopyImage}
+            title="Copy clean image to clipboard"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {copyState === 'copied' ? (
+              <Check className="h-3.5 w-3.5 text-[#10B981]" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            <span>{copyState === 'copied' ? 'Copied!' : copyState === 'error' ? 'Failed' : 'Copy'}</span>
           </button>
 
           <button

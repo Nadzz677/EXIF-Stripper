@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Archive, Cpu, Layers, Loader2, Shuffle } from 'lucide-react';
-import type { QueuedFile, ScrubMode } from '../types/exif';
+import type { OutputFormatOption, QueuedFile, ScrubMode } from '../types/exif';
 import { ExposedGpsRadar } from './ExposedGpsRadar';
 
 interface ControlPanelProps {
@@ -11,8 +11,12 @@ interface ControlPanelProps {
   onRandomizeAll: () => void;
   autoFixOrientation: boolean;
   stripIcc: boolean;
+  outputFormat: OutputFormatOption;
+  outputQuality: number;
   onToggleOrientation: () => void;
   onToggleStripIcc: () => void;
+  onOutputFormatChange: (format: OutputFormatOption) => void;
+  onOutputQualityChange: (quality: number) => void;
   items: QueuedFile[];
   activeItem: QueuedFile | null;
   onSelectItem: (id: string) => void;
@@ -29,8 +33,12 @@ export function ControlPanel({
   onRandomizeAll,
   autoFixOrientation,
   stripIcc,
+  outputFormat,
+  outputQuality,
   onToggleOrientation,
   onToggleStripIcc,
+  onOutputFormatChange,
+  onOutputQualityChange,
   items,
   activeItem,
   onSelectItem,
@@ -216,12 +224,70 @@ export function ControlPanel({
                 : 'border-slate-700 bg-slate-800'
             }`}
           >
-            <span
-              className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
-                mode === 'deep' || stripIcc ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </button>
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                  mode === 'deep' || stripIcc ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+        <div className="h-px bg-slate-800/80" />
+
+        {/* Output Format & Quality Controls */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-200">Output Format &amp; Quality</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                Applies to Deep Clean, HEIC/AVIF, or format conversion
+              </div>
+            </div>
+            <span className="font-mono text-[11px] font-semibold text-emerald-300">
+              {outputFormat === 'png' ? 'Lossless PNG' : `${outputQuality}%`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-800 bg-[#090D16] p-1">
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'jpeg', label: 'JPG' },
+                { id: 'png', label: 'PNG' },
+                { id: 'webp', label: 'WebP' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onOutputFormatChange(opt.id)}
+                className={`cursor-pointer rounded px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                  outputFormat === opt.id
+                    ? 'bg-[#10B981] text-slate-950'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {outputFormat !== 'png' && (
+            <div className="flex items-center gap-3 pt-0.5">
+              <span className="font-mono text-[10px] text-slate-500">80%</span>
+              <input
+                type="range"
+                min={80}
+                max={100}
+                step={1}
+                value={outputQuality}
+                aria-label="Output image quality"
+                onChange={(e) => onOutputQualityChange(Number(e.target.value))}
+                className="h-1.5 flex-1 cursor-pointer accent-[#10B981]"
+              />
+              <span className="font-mono text-[10px] text-slate-500">100%</span>
+            </div>
+          )}
         </div>
       </div>
 

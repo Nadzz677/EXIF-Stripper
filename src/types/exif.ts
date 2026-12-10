@@ -2,6 +2,8 @@ export type RiskLevel = 'high' | 'medium' | 'low' | 'clean';
 
 export type ScrubMode = 'lossless' | 'deep';
 
+export type OutputFormatOption = 'auto' | 'jpeg' | 'png' | 'webp';
+
 export type QueueFileStatus = 'processing' | 'clean' | 'error';
 
 export interface ExtractedTag {
@@ -70,6 +72,8 @@ export interface QueuedFile {
   appliedMode: ScrubMode;
   autoOriented: boolean;
   reencodedForOrientation: boolean;
+  originalSha256: string;
+  scrubbedSha256: string;
   outputExt: string;
   expanded: boolean;
   rescanCount: number;

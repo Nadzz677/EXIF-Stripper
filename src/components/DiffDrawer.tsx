@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, ShieldCheck, ShieldX } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, Eye, EyeOff, ShieldCheck, ShieldX } from 'lucide-react';
 import { formatBytes } from '../engine/fileProcessor';
 import type { MetadataReport, QueuedFile } from '../types/exif';
 
@@ -48,10 +48,30 @@ function formatColorSpaceAndDpi(report: MetadataReport | null): string {
   return parts.length > 0 ? parts.join(' • ') : 'Standard / Unspecified';
 }
 
+function shortHash(hex: string): string {
+  if (!hex || hex.length < 24) return hex || 'Unavailable';
+  return `${hex.slice(0, 12)}...${hex.slice(-8)}`;
+}
+
 export function DiffDrawer({ item }: DiffDrawerProps) {
   const [showRawTags, setShowRawTags] = useState(false);
+  const [showVisualCompare, setShowVisualCompare] = useState(false);
+  const [origPreviewUrl, setOrigPreviewUrl] = useState<string | null>(null);
   const orig = item.originalReport;
   const scrubbed = item.scrubbedReport;
+
+  useEffect(() => {
+    if (!showVisualCompare) {
+      setOrigPreviewUrl(null);
+      return;
+    }
+    const sourceBlob = item.decodedSourceBlob ?? item.originalFile;
+    const url = URL.createObjectURL(sourceBlob);
+    setOrigPreviewUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [showVisualCompare, item.decodedSourceBlob, item.originalFile]);
 
   const cameraSummary = [orig.cameraMake, orig.cameraModel, orig.lensModel]
     .filter(Boolean)
@@ -187,6 +207,17 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
       afterExposed: false,
       mono: true,
     },
+    {
+      label: 'SHA-256 Hash',
+      kind: 'safe',
+      before: shortHash(item.originalSha256),
+      beforeExposed: false,
+      after: `${shortHash(item.scrubbedSha256)} (${
+        item.originalSha256 !== item.scrubbedSha256 ? 'Hash Changed' : 'Identical'
+      })`,
+      afterExposed: false,
+      mono: true,
+    },
   ];
 
   const allRows = [...riskyRows, ...safeRows];
@@ -289,9 +320,22 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
         })}
       </div>
 
-      {/* Removed Segments + Raw Tag Breakdown */}
-      {(orig.segmentsFound.length > 0 || orig.tags.length > 0) && (
-        <div className="mt-3">
+      {/* Visual Compare + Raw Tag Breakdown */}
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <button
+          type="button"
+          onClick={() => setShowVisualCompare((prev) => !prev)}
+          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-300 transition hover:text-emerald-300"
+        >
+          {showVisualCompare ? (
+            <EyeOff className="h-3.5 w-3.5 text-emerald-400" />
+          ) : (
+            <Eye className="h-3.5 w-3.5 text-emerald-400" />
+          )}
+          <span>{showVisualCompare ? 'Hide Visual Compare' : 'Compare Visual (Before vs. After)'}</span>
+        </button>
+
+        {(orig.segmentsFound.length > 0 || orig.tags.length > 0) && (
           <button
             type="button"
             onClick={() => setShowRawTags((prev) => !prev)}
@@ -308,48 +352,84 @@ export function DiffDrawer({ item }: DiffDrawerProps) {
               {orig.segmentsFound.length === 1 ? '' : 's'}
             </span>
           </button>
+        )}
+      </div>
 
-          {showRawTags && (
-            <div className="mt-2.5 space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/70 p-3">
-              {orig.segmentsFound.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[11px] font-medium text-slate-400">
-                    Stripped Containers:
-                  </span>
-                  {orig.segmentsFound.map((seg) => (
-                    <span
-                      key={seg}
-                      className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300"
-                    >
-                      {seg}
-                    </span>
-                  ))}
-                  {item.autoOriented && (
-                    <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
-                      Orientation {orig.orientation} → 1 Baked
-                    </span>
-                  )}
-                </div>
+      {showVisualCompare && (
+        <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-800/80 bg-slate-950/70 p-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+              <span>ORIGINAL (BEFORE)</span>
+              <span className="font-mono text-slate-500">{formatBytes(orig.fileSize)}</span>
+            </div>
+            <div className="flex h-44 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-[#090D16] p-2">
+              {origPreviewUrl ? (
+                <img
+                  src={origPreviewUrl}
+                  alt={`Original preview of ${item.originalName}`}
+                  className="pointer-events-none max-h-full max-w-full select-none object-contain"
+                />
+              ) : (
+                <span className="text-xs text-slate-500">Preview unavailable</span>
               )}
+            </div>
+          </div>
 
-              {orig.tags.length > 0 && (
-                <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
-                  {orig.tags.map((tag, idx) => (
-                    <div
-                      key={`${tag.source}-${tag.name}-${idx}`}
-                      className="flex flex-wrap items-baseline justify-between gap-2 rounded border border-slate-800/60 bg-slate-900/50 px-2.5 py-1 text-[11px]"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                          {tag.source}
-                        </span>
-                        <span className="font-medium text-slate-200">{tag.name}</span>
-                      </div>
-                      <span className="break-all font-mono text-slate-400">{tag.value}</span>
-                    </div>
-                  ))}
-                </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-emerald-300">
+              <span>SCRUBBED (AFTER)</span>
+              <span className="font-mono text-emerald-400">{formatBytes(item.scrubbedSize)}</span>
+            </div>
+            <div className="flex h-44 items-center justify-center overflow-hidden rounded-lg border border-emerald-500/25 bg-[#090D16] p-2">
+              <img
+                src={item.thumbnailUrl}
+                alt={`Scrubbed preview of ${item.originalName}`}
+                className="max-h-full max-w-full object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {(orig.segmentsFound.length > 0 || orig.tags.length > 0) && showRawTags && (
+        <div className="mt-2.5 space-y-2 rounded-xl border border-slate-800/80 bg-slate-950/70 p-3">
+          {orig.segmentsFound.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] font-medium text-slate-400">
+                Stripped Containers:
+              </span>
+              {orig.segmentsFound.map((seg) => (
+                <span
+                  key={seg}
+                  className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300"
+                >
+                  {seg}
+                </span>
+              ))}
+              {item.autoOriented && (
+                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
+                  Orientation {orig.orientation} → 1 Baked
+                </span>
               )}
+            </div>
+          )}
+
+          {orig.tags.length > 0 && (
+            <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+              {orig.tags.map((tag, idx) => (
+                <div
+                  key={`${tag.source}-${tag.name}-${idx}`}
+                  className="flex flex-wrap items-baseline justify-between gap-2 rounded border border-slate-800/60 bg-slate-900/50 px-2.5 py-1 text-[11px]"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                      {tag.source}
+                    </span>
+                    <span className="font-medium text-slate-200">{tag.name}</span>
+                  </div>
+                  <span className="break-all font-mono text-slate-400">{tag.value}</span>
+                </div>
+              ))}
             </div>
           )}
         </div>

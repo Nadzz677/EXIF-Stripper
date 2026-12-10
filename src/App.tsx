@@ -16,7 +16,7 @@ import {
   rescanQueuedItem,
   rescrubQueuedItem,
 } from './engine/fileProcessor';
-import type { QueuedFile, ScrubMode } from './types/exif';
+import type { OutputFormatOption, QueuedFile, ScrubMode } from './types/exif';
 
 function formatErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error && err.message) return err.message;
@@ -35,6 +35,8 @@ export function App() {
   const [randomizeFilenames, setRandomizeFilenames] = useState(false);
   const [autoFixOrientation, setAutoFixOrientation] = useState(true);
   const [stripIcc, setStripIcc] = useState(false);
+  const [outputFormat, setOutputFormat] = useState<OutputFormatOption>('auto');
+  const [outputQuality, setOutputQuality] = useState(95);
   const [isProcessing, setIsProcessing] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [isRescrubbing, setIsRescrubbing] = useState(false);
@@ -49,10 +51,14 @@ export function App() {
     mode: ScrubMode;
     autoFixOrientation: boolean;
     stripIcc: boolean;
+    outputFormat: OutputFormatOption;
+    outputQuality: number;
   }>({
     mode,
     autoFixOrientation,
     stripIcc,
+    outputFormat,
+    outputQuality,
   });
   const rescrubGenRef = useRef(0);
   const clearGenRef = useRef(0);
@@ -115,13 +121,17 @@ export function App() {
             snap.mode,
             snap.autoFixOrientation,
             snap.stripIcc,
+            snap.outputFormat,
+            snap.outputQuality,
           );
 
           const latest = settingsRef.current;
           if (
             item.appliedMode !== latest.mode ||
             snap.autoFixOrientation !== latest.autoFixOrientation ||
-            snap.stripIcc !== latest.stripIcc
+            snap.stripIcc !== latest.stripIcc ||
+            snap.outputFormat !== latest.outputFormat ||
+            snap.outputQuality !== latest.outputQuality
           ) {
             const oldUrl = item.thumbnailUrl;
             item = await rescrubQueuedItem(
@@ -129,6 +139,8 @@ export function App() {
               latest.mode,
               latest.autoFixOrientation,
               latest.stripIcc,
+              latest.outputFormat,
+              latest.outputQuality,
             );
             URL.revokeObjectURL(oldUrl);
           }
@@ -174,7 +186,13 @@ export function App() {
   };
 
   const applySettingsRescrub = useCallback(
-    async (nextMode: ScrubMode, nextOrientation: boolean, nextStripIcc: boolean) => {
+    async (
+      nextMode: ScrubMode,
+      nextOrientation: boolean,
+      nextStripIcc: boolean,
+      nextFormat: OutputFormatOption,
+      nextQuality: number,
+    ) => {
       const current = itemsRef.current;
       if (current.length === 0) return;
 
@@ -191,7 +209,14 @@ export function App() {
           const batch = current.slice(i, i + CONCURRENCY);
           const settled = await Promise.allSettled(
             batch.map((item) =>
-              rescrubQueuedItem(item, nextMode, nextOrientation, nextStripIcc),
+              rescrubQueuedItem(
+                item,
+                nextMode,
+                nextOrientation,
+                nextStripIcc,
+                nextFormat,
+                nextQuality,
+              ),
             ),
           );
           for (let j = 0; j < settled.length; j++) {
@@ -264,25 +289,94 @@ export function App() {
     [],
   );
 
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      const pastedFiles: File[] = [];
+      if (e.clipboardData?.files?.length) {
+        pastedFiles.push(...Array.from(e.clipboardData.files));
+      } else if (e.clipboardData?.items?.length) {
+        for (const item of Array.from(e.clipboardData.items)) {
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) pastedFiles.push(file);
+          }
+        }
+      }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        void handleFilesSelected(pastedFiles);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleFilesSelected]);
+
   const handleModeChange = (nextMode: ScrubMode) => {
     if (nextMode === mode) return;
     setMode(nextMode);
-    settingsRef.current = { mode: nextMode, autoFixOrientation, stripIcc };
-    void applySettingsRescrub(nextMode, autoFixOrientation, stripIcc);
+    settingsRef.current = {
+      mode: nextMode,
+      autoFixOrientation,
+      stripIcc,
+      outputFormat,
+      outputQuality,
+    };
+    void applySettingsRescrub(nextMode, autoFixOrientation, stripIcc, outputFormat, outputQuality);
   };
 
   const handleToggleOrientation = () => {
     const next = !autoFixOrientation;
     setAutoFixOrientation(next);
-    settingsRef.current = { mode, autoFixOrientation: next, stripIcc };
-    void applySettingsRescrub(mode, next, stripIcc);
+    settingsRef.current = {
+      mode,
+      autoFixOrientation: next,
+      stripIcc,
+      outputFormat,
+      outputQuality,
+    };
+    void applySettingsRescrub(mode, next, stripIcc, outputFormat, outputQuality);
   };
 
   const handleToggleStripIcc = () => {
     const next = !stripIcc;
     setStripIcc(next);
-    settingsRef.current = { mode, autoFixOrientation, stripIcc: next };
-    void applySettingsRescrub(mode, autoFixOrientation, next);
+    settingsRef.current = {
+      mode,
+      autoFixOrientation,
+      stripIcc: next,
+      outputFormat,
+      outputQuality,
+    };
+    void applySettingsRescrub(mode, autoFixOrientation, next, outputFormat, outputQuality);
+  };
+
+  const handleOutputFormatChange = (nextFormat: OutputFormatOption) => {
+    if (nextFormat === outputFormat) return;
+    setOutputFormat(nextFormat);
+    settingsRef.current = {
+      mode,
+      autoFixOrientation,
+      stripIcc,
+      outputFormat: nextFormat,
+      outputQuality,
+    };
+    void applySettingsRescrub(mode, autoFixOrientation, stripIcc, nextFormat, outputQuality);
+  };
+
+  const handleOutputQualityChange = (nextQuality: number) => {
+    setOutputQuality(nextQuality);
+    settingsRef.current = {
+      mode,
+      autoFixOrientation,
+      stripIcc,
+      outputFormat,
+      outputQuality: nextQuality,
+    };
+    void applySettingsRescrub(mode, autoFixOrientation, stripIcc, outputFormat, nextQuality);
   };
 
   const handleToggleExpand = (id: string) => {
@@ -393,6 +487,8 @@ export function App() {
           randomizeFilenames={randomizeFilenames}
           autoFixOrientation={autoFixOrientation}
           stripIcc={stripIcc}
+          outputFormat={outputFormat}
+          outputQuality={outputQuality}
           isDownloadingZip={isDownloadingZip}
           isRescrubbing={isRescrubbing}
           onSelect={setActiveId}
@@ -408,6 +504,8 @@ export function App() {
           onRandomizeOne={handleRandomizeOne}
           onToggleOrientation={handleToggleOrientation}
           onToggleStripIcc={handleToggleStripIcc}
+          onOutputFormatChange={handleOutputFormatChange}
+          onOutputQualityChange={handleOutputQualityChange}
           onDownloadZip={handleDownloadZip}
         />
 

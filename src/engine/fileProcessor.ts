@@ -1,5 +1,5 @@
-import type { MetadataReport, QueuedFile, ScrubMode } from '../types/exif';
-import { deepCleanImage } from './deepClean';
+import type { MetadataReport, OutputFormatOption, QueuedFile, ScrubMode } from '../types/exif';
+import { deepCleanImage, validateCanvasDimensions } from './deepClean';
 import { convertHeicToJpeg } from './heicProcessor';
 import { inspectImageBytes, stripLosslessBytes } from './wasmBridge';
 
@@ -9,6 +9,51 @@ export const MAX_QUEUE_FILES = 50;
 const BIDI_AND_CONTROL_RE =
   /[\u0000-\u001F\u007F-\u009F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/g;
 const WINDOWS_RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+export async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
+  if (!crypto?.subtle) {
+    return 'Unavailable';
+  }
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function copyCleanImageToClipboard(item: QueuedFile): Promise<void> {
+  if (!item.scrubbedBlob || item.status !== 'clean') {
+    throw new Error('Clean image is not ready to copy');
+  }
+  if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+    throw new Error('Image clipboard copy is not supported in this browser');
+  }
+
+  let pngBlob: Blob;
+  if (item.scrubbedBlob.type === 'image/png') {
+    pngBlob = item.scrubbedBlob;
+  } else {
+    const bitmap = await createImageBitmap(item.scrubbedBlob);
+    try {
+      validateCanvasDimensions(bitmap.width, bitmap.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Canvas 2D context unavailable');
+      }
+      ctx.drawImage(bitmap, 0, 0);
+      pngBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error('Failed to encode PNG for clipboard'));
+        }, 'image/png');
+      });
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+}
 
 export function formatBytes(bytes: number): string {
   const abs = Math.abs(bytes);
@@ -131,9 +176,12 @@ async function scrubFromSource(
   mode: ScrubMode,
   autoFixOrientation: boolean,
   stripIcc: boolean,
+  outputFormat: OutputFormatOption,
+  outputQuality: number,
 ): Promise<{
   scrubbedBlob: Blob;
   scrubbedReport: MetadataReport;
+  scrubbedSha256: string;
   decodedSourceBlob: Blob | null;
   outputExt: string;
   autoOriented: boolean;
@@ -158,23 +206,28 @@ async function scrubFromSource(
     workingBlob = converted;
     workingBytes = new Uint8Array(await converted.arrayBuffer());
     workingFormat = 'jpeg';
-    // heic2any & native HEIC decode already apply irot/orientation transforms into upright pixels
     heicAutoOriented = originalReport.orientation >= 2 && originalReport.orientation <= 8;
     workingOrientation = 1;
   }
 
   if (isAvifInput) {
-    const targetFormat = originalReport.technical.hasAlpha ? 'png' : 'jpeg';
+    const fallbackFormat = originalReport.technical.hasAlpha ? 'png' : 'jpeg';
     const cleaned = await deepCleanImage(
       workingBlob,
-      targetFormat,
+      fallbackFormat,
       workingOrientation,
       autoFixOrientation,
+      outputFormat,
+      outputQuality,
     );
-    const scrubbedReport = await inspectImageBytes(cleaned.bytes);
+    const [scrubbedReport, scrubbedSha256] = await Promise.all([
+      inspectImageBytes(cleaned.bytes),
+      computeSha256Hex(cleaned.bytes.slice().buffer),
+    ]);
     return {
       scrubbedBlob: cleaned.blob,
       scrubbedReport,
+      scrubbedSha256,
       decodedSourceBlob,
       outputExt: cleaned.ext,
       autoOriented: cleaned.autoOriented,
@@ -188,32 +241,46 @@ async function scrubFromSource(
     workingOrientation <= 8 &&
     workingFormat !== 'unknown';
 
-  if (mode === 'deep' || needsOrientationBake) {
+  const needsFormatConversion =
+    outputFormat !== 'auto' && outputFormat !== workingFormat;
+
+  if (mode === 'deep' || needsOrientationBake || needsFormatConversion) {
     const cleaned = await deepCleanImage(
       workingBlob,
       workingFormat,
       workingOrientation,
       autoFixOrientation,
+      outputFormat,
+      outputQuality,
     );
-    const scrubbedReport = await inspectImageBytes(cleaned.bytes);
+    const [scrubbedReport, scrubbedSha256] = await Promise.all([
+      inspectImageBytes(cleaned.bytes),
+      computeSha256Hex(cleaned.bytes.slice().buffer),
+    ]);
     return {
       scrubbedBlob: cleaned.blob,
       scrubbedReport,
+      scrubbedSha256,
       decodedSourceBlob,
       outputExt: cleaned.ext,
       autoOriented: heicAutoOriented || cleaned.autoOriented,
-      reencodedForOrientation: mode === 'lossless' && needsOrientationBake,
+      reencodedForOrientation: mode === 'lossless' && needsOrientationBake && !needsFormatConversion,
     };
   }
 
   const scrubbedBytes = await stripLosslessBytes(workingBytes, stripIcc);
   const { mime, ext } = getMimeForFormat(workingFormat);
-  const scrubbedBlob = new Blob([scrubbedBytes.slice()], { type: mime });
-  const scrubbedReport = await inspectImageBytes(scrubbedBytes);
+  const scrubbedBuffer = scrubbedBytes.slice().buffer;
+  const scrubbedBlob = new Blob([scrubbedBuffer], { type: mime });
+  const [scrubbedReport, scrubbedSha256] = await Promise.all([
+    inspectImageBytes(scrubbedBytes),
+    computeSha256Hex(scrubbedBuffer),
+  ]);
 
   return {
     scrubbedBlob,
     scrubbedReport,
+    scrubbedSha256,
     decodedSourceBlob,
     outputExt: ext,
     autoOriented: heicAutoOriented,
@@ -226,6 +293,8 @@ export async function processNewFile(
   mode: ScrubMode,
   autoFixOrientation: boolean,
   stripIcc = false,
+  outputFormat: OutputFormatOption = 'auto',
+  outputQuality = 95,
 ): Promise<QueuedFile> {
   const displayName = sanitizeDisplayFilename(file.name);
   if (file.size === 0) {
@@ -236,9 +305,14 @@ export async function processNewFile(
   }
 
   const id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${generateRandomHex(8)}`;
-  const originalBytes = new Uint8Array(await file.arrayBuffer());
+  const rawBuffer = await file.arrayBuffer();
+  const originalBytes = new Uint8Array(rawBuffer);
 
-  const originalReport = await inspectImageBytes(originalBytes);
+  const [originalReport, originalSha256] = await Promise.all([
+    inspectImageBytes(originalBytes),
+    computeSha256Hex(rawBuffer),
+  ]);
+
   const allowIsoHeic =
     originalReport.format === 'unknown' &&
     isIsoBmffFtyp(originalBytes) &&
@@ -258,6 +332,8 @@ export async function processNewFile(
     mode,
     autoFixOrientation,
     stripIcc,
+    outputFormat,
+    outputQuality,
   );
   const thumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
   const scrubbedSize = result.scrubbedBlob.size;
@@ -281,6 +357,8 @@ export async function processNewFile(
     appliedMode: mode,
     autoOriented: result.autoOriented,
     reencodedForOrientation: result.reencodedForOrientation,
+    originalSha256,
+    scrubbedSha256: result.scrubbedSha256,
     outputExt: result.outputExt,
     expanded: false,
     rescanCount: 0,
@@ -294,6 +372,8 @@ export async function rescrubQueuedItem(
   mode: ScrubMode,
   autoFixOrientation: boolean,
   stripIcc = false,
+  outputFormat: OutputFormatOption = 'auto',
+  outputQuality = 95,
 ): Promise<QueuedFile> {
   const originalBytes = new Uint8Array(await item.originalFile.arrayBuffer());
   const result = await scrubFromSource(
@@ -304,6 +384,8 @@ export async function rescrubQueuedItem(
     mode,
     autoFixOrientation,
     stripIcc,
+    outputFormat,
+    outputQuality,
   );
   const newThumbnailUrl = URL.createObjectURL(result.scrubbedBlob);
   const scrubbedSize = result.scrubbedBlob.size;
@@ -326,6 +408,7 @@ export async function rescrubQueuedItem(
     appliedMode: mode,
     autoOriented: result.autoOriented,
     reencodedForOrientation: result.reencodedForOrientation,
+    scrubbedSha256: result.scrubbedSha256,
     outputExt: result.outputExt,
     error: null,
   };

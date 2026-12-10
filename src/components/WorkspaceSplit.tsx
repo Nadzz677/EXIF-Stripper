@@ -1,4 +1,4 @@
-import type { QueuedFile, ScrubMode } from '../types/exif';
+import type { OutputFormatOption, QueuedFile, ScrubMode } from '../types/exif';
 import { ControlPanel } from './ControlPanel';
 import { FileQueue } from './FileQueue';
 
@@ -9,6 +9,8 @@ interface WorkspaceSplitProps {
   randomizeFilenames: boolean;
   autoFixOrientation: boolean;
   stripIcc: boolean;
+  outputFormat: OutputFormatOption;
+  outputQuality: number;
   isDownloadingZip: boolean;
   isRescrubbing: boolean;
   onSelect: (id: string) => void;
@@ -24,6 +26,8 @@ interface WorkspaceSplitProps {
   onRandomizeOne: (id: string) => void;
   onToggleOrientation: () => void;
   onToggleStripIcc: () => void;
+  onOutputFormatChange: (format: OutputFormatOption) => void;
+  onOutputQualityChange: (quality: number) => void;
   onDownloadZip: () => Promise<void>;
 }
 
@@ -34,6 +38,8 @@ export function WorkspaceSplit({
   randomizeFilenames,
   autoFixOrientation,
   stripIcc,
+  outputFormat,
+  outputQuality,
   isDownloadingZip,
   isRescrubbing,
   onSelect,
@@ -49,6 +55,8 @@ export function WorkspaceSplit({
   onRandomizeOne,
   onToggleOrientation,
   onToggleStripIcc,
+  onOutputFormatChange,
+  onOutputQualityChange,
   onDownloadZip,
 }: WorkspaceSplitProps) {
   const activeItem =
@@ -79,8 +87,12 @@ export function WorkspaceSplit({
           onRandomizeAll={onRandomizeAll}
           autoFixOrientation={autoFixOrientation}
           stripIcc={stripIcc}
+          outputFormat={outputFormat}
+          outputQuality={outputQuality}
           onToggleOrientation={onToggleOrientation}
           onToggleStripIcc={onToggleStripIcc}
+          onOutputFormatChange={onOutputFormatChange}
+          onOutputQualityChange={onOutputQualityChange}
           items={items}
           activeItem={activeItem}
           onSelectItem={onSelect}
